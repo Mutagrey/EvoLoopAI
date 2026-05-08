@@ -1,6 +1,9 @@
 using System.Net;
+using Agent.Cli;
+using Agent.Core.Approvals;
 using Agent.Core.Audit;
 using Agent.Core.Configuration;
+using Agent.Core.Context;
 using Agent.Core.Models;
 using Agent.Core.Runtime;
 using Agent.Core.Sessions;
@@ -8,6 +11,7 @@ using Agent.Core.Workspaces;
 using Agent.Storage.Audit;
 using Agent.Storage.Approvals;
 using Agent.Storage.Configuration;
+using Agent.Storage.Resources;
 using Agent.Storage.Sessions;
 using Agent.Tools.Files;
 using Agent.Tools.Patches;
@@ -114,10 +118,12 @@ await VerifyModelCancellation(failures);
 await VerifyAgentRuntime(failures);
 VerifyReadOnlyFileTools(failures);
 VerifyPatchProposalWorkflow(failures);
+VerifyApprovalGates(failures);
+VerifyResourceLoading(failures);
 
 if (failures.Count == 0)
 {
-    Console.WriteLine("Storage, model, runtime, file tool, and patch proposal smoke checks passed.");
+    Console.WriteLine("Storage, model, runtime, file tool, patch proposal, approval, and resource smoke checks passed.");
     return 0;
 }
 
@@ -363,6 +369,144 @@ static void VerifyPatchProposalWorkflow(List<string> failures)
     if (denied.Success)
     {
         failures.Add("Patch proposal should deny targets outside workspace.");
+    }
+}
+
+static void VerifyApprovalGates(List<string> failures)
+{
+    var root = Path.Combine(Path.GetTempPath(), "LocalCodingAgent.Approvals", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root);
+    var filePath = Path.Combine(root, "note.txt");
+    File.WriteAllText(filePath, "old\n");
+
+    var appRoot = Path.Combine(Path.GetTempPath(), "LocalCodingAgent.ApprovalStore", Guid.NewGuid().ToString("N"));
+    var paths = new AppDataPaths(
+        RootDirectory: appRoot,
+        ConfigFilePath: Path.Combine(appRoot, "config.json"),
+        SessionsDirectory: Path.Combine(appRoot, "sessions"),
+        ApprovalsDirectory: Path.Combine(appRoot, "approvals"),
+        AuditLogDirectory: Path.Combine(appRoot, "audit"));
+
+    var workspace = WorkspaceSelector.Select(root);
+    var store = new ApprovalStore(paths);
+    var audit = new AuditLog(paths);
+    var service = new PatchProposalService(store);
+    var output = new StringWriter();
+    var error = new StringWriter();
+
+    var approval = service.ProposeFileReplacement(workspace, "note.txt", "new\n").Approval;
+    if (approval is null)
+    {
+        failures.Add("Approval gate test could not create approval.");
+        return;
+    }
+
+    var approveExitCode = ApprovalCommand.Approve(store, audit, workspace, approval.Id, output, error);
+    if (approveExitCode != 0 || File.ReadAllText(filePath) != "new\n")
+    {
+        failures.Add($"Approve should apply patch. Exit={approveExitCode}, Error={error}");
+    }
+
+    if (store.Load(approval.Id)?.Status != ApprovalStatus.Approved)
+    {
+        failures.Add("Approve should mark approval as approved.");
+    }
+
+    var rejected = service.ProposeFileReplacement(workspace, "note.txt", "rejected\n").Approval;
+    if (rejected is null)
+    {
+        failures.Add("Reject gate test could not create approval.");
+        return;
+    }
+
+    var rejectExitCode = ApprovalCommand.Reject(store, audit, workspace, rejected.Id, output, error);
+    if (rejectExitCode != 0 || store.Load(rejected.Id)?.Status != ApprovalStatus.Rejected)
+    {
+        failures.Add($"Reject should mark approval as rejected. Exit={rejectExitCode}, Error={error}");
+    }
+
+    var rejectedApply = new ApprovedPatchApplier(store).Apply(workspace, rejected.Id);
+    if (rejectedApply.Success || File.ReadAllText(filePath) != "new\n")
+    {
+        failures.Add("Rejected approval should not apply.");
+    }
+
+    var stale = service.ProposeFileReplacement(workspace, "note.txt", "stale\n").Approval;
+    if (stale is null)
+    {
+        failures.Add("Stale gate test could not create approval.");
+        return;
+    }
+
+    File.WriteAllText(filePath, "changed after proposal\n");
+    var staleExitCode = ApprovalCommand.Approve(store, audit, workspace, stale.Id, output, error);
+    if (staleExitCode == 0 || File.ReadAllText(filePath) != "changed after proposal\n")
+    {
+        failures.Add("Stale approval should fail safely without changing file.");
+    }
+
+    if (audit.ReadAll().Count < 3)
+    {
+        failures.Add("Approval decisions and outcomes should be audited.");
+    }
+}
+
+static void VerifyResourceLoading(List<string> failures)
+{
+    var appRoot = Path.Combine(Path.GetTempPath(), "LocalCodingAgent.Resources.App", Guid.NewGuid().ToString("N"));
+    var workspaceRoot = Path.Combine(Path.GetTempPath(), "LocalCodingAgent.Resources.Workspace", Guid.NewGuid().ToString("N"));
+
+    Directory.CreateDirectory(appRoot);
+    Directory.CreateDirectory(workspaceRoot);
+    Directory.CreateDirectory(Path.Combine(appRoot, "skills", "global"));
+    Directory.CreateDirectory(Path.Combine(workspaceRoot, ".agent", "skills", "review"));
+    Directory.CreateDirectory(Path.Combine(workspaceRoot, ".agent", "prompts"));
+
+    File.WriteAllText(Path.Combine(appRoot, "AGENTS.md"), "global instructions");
+    File.WriteAllText(Path.Combine(workspaceRoot, "AGENTS.md"), "workspace instructions");
+    File.WriteAllText(Path.Combine(appRoot, "skills", "global", "SKILL.md"), "description: global skill\nbody");
+    File.WriteAllText(Path.Combine(workspaceRoot, ".agent", "skills", "review", "SKILL.md"), "description: review code\nbody");
+    File.WriteAllText(Path.Combine(workspaceRoot, ".agent", "prompts", "fix.md"), "Fix {{target}} with {{constraint}}.");
+
+    var paths = new AppDataPaths(
+        RootDirectory: appRoot,
+        ConfigFilePath: Path.Combine(appRoot, "config.json"),
+        SessionsDirectory: Path.Combine(appRoot, "sessions"),
+        ApprovalsDirectory: Path.Combine(appRoot, "approvals"),
+        AuditLogDirectory: Path.Combine(appRoot, "audit"));
+
+    var workspace = WorkspaceSelector.Select(workspaceRoot);
+    var bundle = new ResourceLoader().Load(paths, workspace);
+
+    if (bundle.Instructions.Files.Count != 2
+        || bundle.Instructions.Files[0].Scope != "global"
+        || bundle.Instructions.Files[1].Scope != "workspace")
+    {
+        failures.Add("AGENTS.md loading order should be deterministic: global then workspace.");
+    }
+
+    if (bundle.Skills.Count != 2 || bundle.Skills.All(skill => skill.Name != "review"))
+    {
+        failures.Add("ResourceLoader should load global and workspace skills.");
+    }
+
+    var systemPrompt = bundle.BuildSystemPrompt();
+    if (!systemPrompt.Contains("global instructions", StringComparison.Ordinal)
+        || !systemPrompt.Contains("review: review code", StringComparison.Ordinal))
+    {
+        failures.Add("System prompt should include AGENTS.md content and skill metadata.");
+    }
+
+    var prompt = bundle.Prompts.SingleOrDefault(candidate => candidate.Name == "fix");
+    var expanded = prompt?.Expand(new Dictionary<string, string>
+    {
+        ["target"] = "bug",
+        ["constraint"] = "tests"
+    });
+
+    if (expanded != "Fix bug with tests.")
+    {
+        failures.Add("Prompt template expansion should replace provided placeholders.");
     }
 }
 

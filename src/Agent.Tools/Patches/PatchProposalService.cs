@@ -1,4 +1,5 @@
 using System.Text;
+using System.Security.Cryptography;
 using Agent.Core.Approvals;
 using Agent.Core.Workspaces;
 using Agent.Storage.Approvals;
@@ -48,6 +49,8 @@ public sealed class PatchProposalService
             WorkspaceRoot = workspace.RootPath,
             TargetPaths = new List<string> { relativePath },
             Diff = diff,
+            OriginalContentSha256 = Sha256(existingContent),
+            ProposedContent = proposedContent,
             RiskLevel = "medium",
             CreatedAtUtc = DateTimeOffset.UtcNow,
             SessionId = sessionId
@@ -55,6 +58,13 @@ public sealed class PatchProposalService
 
         _approvalStore.Save(approval);
         return new PatchProposalResult(true, approval, null);
+    }
+
+    internal static string Sha256(string content)
+    {
+        var bytes = Encoding.UTF8.GetBytes(content);
+        var hash = SHA256.HashData(bytes);
+        return Convert.ToHexString(hash).ToLowerInvariant();
     }
 }
 

@@ -1,10 +1,13 @@
 using System.Text.Json;
 using Agent.Core.Configuration;
+using Agent.Core.Context;
 using Agent.Core.Models;
 using Agent.Core.Runtime;
 using Agent.Core.Sessions;
 using Agent.Core.Workspaces;
 using Agent.Storage.Approvals;
+using Agent.Storage.Audit;
+using Agent.Storage.Resources;
 using Agent.Storage.Sessions;
 
 namespace Agent.Cli;
@@ -44,7 +47,15 @@ public sealed class InteractiveChat
             WorkspaceRoot: workspace.RootPath,
             Title: null));
 
+        var context = new ResourceLoader().Load(paths, workspace);
         var history = new List<ChatMessage>();
+        var systemPrompt = context.BuildSystemPrompt();
+
+        if (!string.IsNullOrWhiteSpace(systemPrompt))
+        {
+            history.Add(new ChatMessage("system", systemPrompt));
+        }
+
         var runtime = new AgentRuntime(
             new OpenAiChatCompletionsClient(new HttpClient(), configuration),
             configuration.DefaultModel);
@@ -52,7 +63,7 @@ public sealed class InteractiveChat
         _output.WriteLine("Local Coding Agent chat");
         _output.WriteLine($"Session: {sessionId}");
         _output.WriteLine($"Workspace: {workspace.RootPath}");
-        _output.WriteLine("Commands: /help, /status, /quit");
+        _output.WriteLine("Commands: /help, /status, /skills, /skill <name>, /prompts, /diff, /quit");
 
         while (true)
         {
@@ -71,7 +82,7 @@ public sealed class InteractiveChat
 
             if (line.StartsWith("/", StringComparison.Ordinal))
             {
-                if (HandleCommand(line, sessionId, workspace, configuration, history, paths, _output, _error))
+                if (HandleCommand(line, sessionId, workspace, configuration, history, context, paths, _output, _error))
                 {
                     continue;
                 }
@@ -127,7 +138,8 @@ public sealed class InteractiveChat
         string sessionId,
         WorkspaceContext workspace,
         AgentConfiguration configuration,
-        IReadOnlyCollection<ChatMessage> history,
+        List<ChatMessage> history,
+        AgentContextBundle context,
         AppDataPaths paths,
         TextWriter output,
         TextWriter error)
@@ -140,7 +152,13 @@ public sealed class InteractiveChat
                 output.WriteLine("Commands:");
                 output.WriteLine("  /help   Show commands");
                 output.WriteLine("  /status Show session status");
+                output.WriteLine("  /skills List available skills");
+                output.WriteLine("  /skill <name> Inject full skill content");
+                output.WriteLine("  /prompts List prompt templates");
+                output.WriteLine("  /prompt <name> [key=value] Expand prompt template");
                 output.WriteLine("  /diff   Show pending patch proposals");
+                output.WriteLine("  /approve <id> Approve and apply a pending patch");
+                output.WriteLine("  /reject <id>  Reject a pending patch");
                 output.WriteLine("  /quit   Exit chat");
                 return true;
 
@@ -149,6 +167,45 @@ public sealed class InteractiveChat
                 output.WriteLine($"Workspace: {workspace.RootPath}");
                 output.WriteLine($"Model: {configuration.DefaultModel}");
                 output.WriteLine($"Messages in memory: {history.Count}");
+                output.WriteLine($"Instruction files: {context.Instructions.Files.Count}");
+                output.WriteLine($"Skills: {context.Skills.Count}");
+                output.WriteLine($"Prompts: {context.Prompts.Count}");
+                return true;
+
+            case "/skills":
+                if (context.Skills.Count == 0)
+                {
+                    output.WriteLine("No skills found.");
+                    return true;
+                }
+
+                foreach (var skill in context.Skills)
+                {
+                    output.WriteLine($"{skill.Name}: {skill.Description}");
+                }
+
+                return true;
+
+            case "/skill":
+                InjectSkill(parts, context, history, output, error);
+                return true;
+
+            case "/prompts":
+                if (context.Prompts.Count == 0)
+                {
+                    output.WriteLine("No prompt templates found.");
+                    return true;
+                }
+
+                foreach (var prompt in context.Prompts)
+                {
+                    output.WriteLine(prompt.Name);
+                }
+
+                return true;
+
+            case "/prompt":
+                ExpandPrompt(parts, context, output, error);
                 return true;
 
             case "/diff":
@@ -156,9 +213,93 @@ public sealed class InteractiveChat
                 DiffCommand.Show(new ApprovalStore(paths), workspace, id, output, error);
                 return true;
 
+            case "/approve":
+                ApprovalCommand.Approve(
+                    new ApprovalStore(paths),
+                    new AuditLog(paths),
+                    workspace,
+                    parts.Length > 1 ? parts[1] : null,
+                    output,
+                    error);
+                return true;
+
+            case "/reject":
+                ApprovalCommand.Reject(
+                    new ApprovalStore(paths),
+                    new AuditLog(paths),
+                    workspace,
+                    parts.Length > 1 ? parts[1] : null,
+                    output,
+                    error);
+                return true;
+
             default:
                 return false;
         }
+    }
+
+    private static void InjectSkill(
+        string[] parts,
+        AgentContextBundle context,
+        List<ChatMessage> history,
+        TextWriter output,
+        TextWriter error)
+    {
+        if (parts.Length < 2)
+        {
+            error.WriteLine("Missing skill name.");
+            return;
+        }
+
+        var skill = context.Skills.FirstOrDefault(candidate =>
+            string.Equals(candidate.Name, parts[1], StringComparison.OrdinalIgnoreCase));
+
+        if (skill is null)
+        {
+            error.WriteLine($"Skill not found: {parts[1]}");
+            return;
+        }
+
+        history.Add(new ChatMessage("system", $"Skill {skill.Name}:\n{skill.Content}"));
+        output.WriteLine($"Injected skill: {skill.Name}");
+    }
+
+    private static void ExpandPrompt(
+        string[] parts,
+        AgentContextBundle context,
+        TextWriter output,
+        TextWriter error)
+    {
+        if (parts.Length < 2)
+        {
+            error.WriteLine("Missing prompt name.");
+            return;
+        }
+
+        var prompt = context.Prompts.FirstOrDefault(candidate =>
+            string.Equals(candidate.Name, parts[1], StringComparison.OrdinalIgnoreCase));
+
+        if (prompt is null)
+        {
+            error.WriteLine($"Prompt template not found: {parts[1]}");
+            return;
+        }
+
+        var values = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        foreach (var assignment in parts.Skip(2))
+        {
+            var separator = assignment.IndexOf('=');
+
+            if (separator <= 0)
+            {
+                continue;
+            }
+
+            values[assignment[..separator]] = assignment[(separator + 1)..];
+        }
+
+        output.WriteLine(prompt.Expand(values));
     }
 
     private static void AppendMessageEvent(

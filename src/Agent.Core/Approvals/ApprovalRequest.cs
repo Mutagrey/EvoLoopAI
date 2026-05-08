@@ -14,6 +14,10 @@ public sealed class ApprovalRequest
 
     public string Diff { get; set; } = "";
 
+    public string? OriginalContentSha256 { get; set; }
+
+    public string? ProposedContent { get; set; }
+
     public string RiskLevel { get; set; } = "medium";
 
     public DateTimeOffset CreatedAtUtc { get; set; }

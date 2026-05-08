@@ -3,6 +3,7 @@
     <OutputType>Exe</OutputType>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="..\..\src\Agent.Cli\Agent.Cli.csproj" />
     <ProjectReference Include="..\..\src\Agent.Core\Agent.Core.csproj" />
     <ProjectReference Include="..\..\src\Agent.Storage\Agent.Storage.csproj" />
     <ProjectReference Include="..\..\src\Agent.Tools\Agent.Tools.csproj" />

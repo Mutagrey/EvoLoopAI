@@ -3,6 +3,7 @@ using Agent.Core.Configuration;
 using Agent.Core.Workspaces;
 using Agent.Storage;
 using Agent.Storage.Approvals;
+using Agent.Storage.Audit;
 using Agent.Storage.Configuration;
 using Agent.Tools.Patches;
 
@@ -43,6 +44,8 @@ internal static class CliProgram
             "configure" => Configure(args.Skip(1).ToArray(), paths, configurationStore, configurationResult, output, error),
             "propose-patch" => ProposePatch(args.Skip(1).ToArray(), paths, output, error),
             "diff" => ShowDiff(args.Skip(1).ToArray(), paths, output, error),
+            "approve" => Approve(args.Skip(1).ToArray(), paths, output, error),
+            "reject" => Reject(args.Skip(1).ToArray(), paths, output, error),
             _ => UnknownCommand(args[0], error)
         };
     }
@@ -202,6 +205,32 @@ internal static class CliProgram
         return DiffCommand.Show(new ApprovalStore(paths), workspace, id, output, error);
     }
 
+    private static int Approve(string[] args, AppDataPaths paths, TextWriter output, TextWriter error)
+    {
+        var workspace = ReadWorkspace(args, error);
+
+        if (workspace is null)
+        {
+            return 2;
+        }
+
+        var id = ReadFirstPositional(args, "--workspace", "-w");
+        return ApprovalCommand.Approve(new ApprovalStore(paths), new AuditLog(paths), workspace, id, output, error);
+    }
+
+    private static int Reject(string[] args, AppDataPaths paths, TextWriter output, TextWriter error)
+    {
+        var workspace = ReadWorkspace(args, error);
+
+        if (workspace is null)
+        {
+            return 2;
+        }
+
+        var id = ReadFirstPositional(args, "--workspace", "-w");
+        return ApprovalCommand.Reject(new ApprovalStore(paths), new AuditLog(paths), workspace, id, output, error);
+    }
+
     private static void WriteModelConfiguration(AgentConfiguration configuration, TextWriter output)
     {
         output.WriteLine($"API base URL: {DisplayValue(configuration.ApiBaseUrl)}");
@@ -219,6 +248,21 @@ internal static class CliProgram
         error.WriteLine($"Unknown command: {command}");
         error.WriteLine("Run `agent --help` for usage.");
         return 1;
+    }
+
+    private static WorkspaceContext? ReadWorkspace(string[] args, TextWriter error)
+    {
+        var workspacePath = ReadOption(args, "--workspace") ?? ReadOption(args, "-w");
+        var workspace = WorkspaceSelector.Select(workspacePath);
+
+        if (workspace.Exists)
+        {
+            return workspace;
+        }
+
+        error.WriteLine(workspace.Warning);
+        error.WriteLine($"Requested workspace: {workspace.RootPath}");
+        return null;
     }
 
     private static string? ReadOption(string[] args, string name)
@@ -264,7 +308,9 @@ internal static class CliProgram
         output.WriteLine("  agent chat --workspace <path>");
         output.WriteLine("  agent propose-patch --workspace <path> --path <file> --content <text>");
         output.WriteLine("  agent diff [id] --workspace <path>");
+        output.WriteLine("  agent approve <id> --workspace <path>");
+        output.WriteLine("  agent reject <id> --workspace <path>");
         output.WriteLine();
-        output.WriteLine("Phase 6 includes pending patch proposal diffs. Patch application is not implemented yet.");
+        output.WriteLine("Phase 7 includes explicit approval/rejection gates for pending patch proposals.");
     }
 }
