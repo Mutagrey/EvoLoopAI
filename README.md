@@ -35,6 +35,9 @@ dotnet run --project src/Agent.Cli -- status
 dotnet run --project src/Agent.Cli -- configure --init
 dotnet run --project src/Agent.Cli -- configure --api-base-url https://api.example.com/v1 --api-key-env LOCAL_AGENT_API_KEY --model corporate-model
 dotnet run --project src/Agent.Cli -- chat --workspace .
+dotnet run --project src/Agent.Cli -- sessions --workspace .
+dotnet run --project src/Agent.Cli -- resume <sessionId>
+dotnet run --project src/Agent.Cli -- chat --workspace . --resume <sessionId> --branch <entryId>
 dotnet run --project src/Agent.Cli -- propose-patch --workspace . --path README.md --content "replacement text"
 dotnet run --project src/Agent.Cli -- diff --workspace .
 dotnet run --project src/Agent.Cli -- approve <id> --workspace .
@@ -50,6 +53,8 @@ Phase 6 includes patch proposal generation. `propose-patch` validates the target
 Phase 7 includes explicit approval gates. `approve <id>` revalidates the workspace path and baseline file hash before applying the stored replacement patch. `reject <id>` marks a pending request rejected. Approval ids are single-use and all approval/rejection outcomes are written to the local audit log.
 
 Phase 8 includes AGENTS.md and lightweight resource loading. The agent loads app-data `AGENTS.md` first, then workspace-root `AGENTS.md`. Skills are loaded from `<app-data>/skills` and `<workspace>/.agent/skills`; prompts are loaded from `<app-data>/prompts` and `<workspace>/.agent/prompts`. In chat, use `/skills`, `/skill <name>`, `/prompts`, and `/prompt <name> key=value`.
+
+Phase 9 includes branchable session storage. User and assistant messages are appended as entries with `entryId` and `parentEntryId`, allowing context reconstruction from any branch point. Use `sessions`, `resume <sessionId>`, `chat --resume <sessionId>`, `chat --branch <entryId>`, and chat slash commands `/sessions`, `/new`, `/resume <id>`, `/branch <entryId>`.
 
 Local app data paths are resolved through .NET runtime APIs so they map to `%LOCALAPPDATA%\LocalCodingAgent` on Windows and the platform-local equivalent on macOS/Linux.
 

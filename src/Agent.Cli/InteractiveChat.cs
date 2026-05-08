@@ -29,6 +29,8 @@ public sealed class InteractiveChat
         AppDataPaths paths,
         AgentConfiguration configuration,
         WorkspaceContext workspace,
+        string? resumeSessionId,
+        string? branchEntryId,
         CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(configuration.DefaultModel))
@@ -38,15 +40,7 @@ public sealed class InteractiveChat
             return 4;
         }
 
-        var sessionId = $"session-{DateTimeOffset.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid():N}";
         var sessionStore = new JsonlSessionStore(paths);
-        sessionStore.AppendSession(new SessionRecord(
-            Id: sessionId,
-            ParentSessionId: null,
-            CreatedAtUtc: DateTimeOffset.UtcNow,
-            WorkspaceRoot: workspace.RootPath,
-            Title: null));
-
         var context = new ResourceLoader().Load(paths, workspace);
         var history = new List<ChatMessage>();
         var systemPrompt = context.BuildSystemPrompt();
@@ -56,12 +50,20 @@ public sealed class InteractiveChat
             history.Add(new ChatMessage("system", systemPrompt));
         }
 
+        var sessionId = StartOrResumeSession(sessionStore, workspace, resumeSessionId, _error);
+        if (sessionId is null)
+        {
+            return 2;
+        }
+
+        var state = new ChatState(sessionId, RestoreBranch(sessionStore, sessionId, branchEntryId, history, _error));
+
         var runtime = new AgentRuntime(
             new OpenAiChatCompletionsClient(new HttpClient(), configuration),
             configuration.DefaultModel);
 
         _output.WriteLine("Local Coding Agent chat");
-        _output.WriteLine($"Session: {sessionId}");
+        _output.WriteLine($"Session: {state.SessionId}");
         _output.WriteLine($"Workspace: {workspace.RootPath}");
         _output.WriteLine("Commands: /help, /status, /skills, /skill <name>, /prompts, /diff, /quit");
 
@@ -82,7 +84,7 @@ public sealed class InteractiveChat
 
             if (line.StartsWith("/", StringComparison.Ordinal))
             {
-                if (HandleCommand(line, sessionId, workspace, configuration, history, context, paths, _output, _error))
+                if (HandleCommand(line, state, workspace, configuration, history, context, paths, _output, _error))
                 {
                     continue;
                 }
@@ -97,7 +99,8 @@ public sealed class InteractiveChat
                 continue;
             }
 
-            AppendMessageEvent(sessionStore, sessionId, "user", line);
+            AppendMessageEvent(sessionStore, state.SessionId, "user", line);
+            var userEntryId = AppendEntry(sessionStore, state.SessionId, state.ActiveParentEntryId, "user", line);
 
             var assistantText = "";
 
@@ -120,7 +123,8 @@ public sealed class InteractiveChat
                         assistantText = completed.AssistantMessage;
                         history.Add(new ChatMessage("user", line));
                         history.Add(new ChatMessage("assistant", assistantText));
-                        AppendMessageEvent(sessionStore, sessionId, "assistant", assistantText);
+                        AppendMessageEvent(sessionStore, state.SessionId, "assistant", assistantText);
+                        state.ActiveParentEntryId = AppendEntry(sessionStore, state.SessionId, userEntryId, "assistant", assistantText);
                         break;
 
                     case AgentRuntimeError runtimeError:
@@ -133,9 +137,66 @@ public sealed class InteractiveChat
         }
     }
 
+    private static string? StartOrResumeSession(
+        JsonlSessionStore sessionStore,
+        WorkspaceContext workspace,
+        string? resumeSessionId,
+        TextWriter error)
+    {
+        if (!string.IsNullOrWhiteSpace(resumeSessionId))
+        {
+            var existing = sessionStore.ReadSession(resumeSessionId);
+
+            if (existing is null)
+            {
+                error.WriteLine($"Session not found: {resumeSessionId}");
+                return null;
+            }
+
+            if (!string.Equals(existing.WorkspaceRoot, workspace.RootPath, StringComparison.Ordinal))
+            {
+                error.WriteLine("Session belongs to a different workspace.");
+                return null;
+            }
+
+            return existing.Id;
+        }
+
+        var sessionId = NewSessionId();
+        sessionStore.AppendSession(new SessionRecord(
+            Id: sessionId,
+            ParentSessionId: null,
+            CreatedAtUtc: DateTimeOffset.UtcNow,
+            WorkspaceRoot: workspace.RootPath,
+            Title: null));
+
+        return sessionId;
+    }
+
+    private static string? RestoreBranch(
+        JsonlSessionStore sessionStore,
+        string sessionId,
+        string? branchEntryId,
+        List<ChatMessage> history,
+        TextWriter error)
+    {
+        var entries = sessionStore.ReadEntries(sessionId);
+        var tree = new SessionTree(entries);
+        var leaf = branchEntryId ?? tree.FindLatestLeaf();
+
+        if (!string.IsNullOrWhiteSpace(branchEntryId) && entries.All(entry => entry.EntryId != branchEntryId))
+        {
+            error.WriteLine($"Branch entry not found: {branchEntryId}");
+            return null;
+        }
+
+        history.AddRange(tree.ToMessages(leaf));
+        return leaf;
+    }
+
     private static bool HandleCommand(
         string command,
-        string sessionId,
+        ChatState state,
         WorkspaceContext workspace,
         AgentConfiguration configuration,
         List<ChatMessage> history,
@@ -145,6 +206,7 @@ public sealed class InteractiveChat
         TextWriter error)
     {
         var parts = command.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var sessionStore = new JsonlSessionStore(paths);
 
         switch (parts[0].ToLowerInvariant())
         {
@@ -156,6 +218,10 @@ public sealed class InteractiveChat
                 output.WriteLine("  /skill <name> Inject full skill content");
                 output.WriteLine("  /prompts List prompt templates");
                 output.WriteLine("  /prompt <name> [key=value] Expand prompt template");
+                output.WriteLine("  /sessions List sessions");
+                output.WriteLine("  /new Start a new session");
+                output.WriteLine("  /resume <id> Resume a session");
+                output.WriteLine("  /branch <entryId> Rebuild context from an entry");
                 output.WriteLine("  /diff   Show pending patch proposals");
                 output.WriteLine("  /approve <id> Approve and apply a pending patch");
                 output.WriteLine("  /reject <id>  Reject a pending patch");
@@ -163,13 +229,77 @@ public sealed class InteractiveChat
                 return true;
 
             case "/status":
-                output.WriteLine($"Session: {sessionId}");
+                output.WriteLine($"Session: {state.SessionId}");
                 output.WriteLine($"Workspace: {workspace.RootPath}");
                 output.WriteLine($"Model: {configuration.DefaultModel}");
                 output.WriteLine($"Messages in memory: {history.Count}");
                 output.WriteLine($"Instruction files: {context.Instructions.Files.Count}");
                 output.WriteLine($"Skills: {context.Skills.Count}");
                 output.WriteLine($"Prompts: {context.Prompts.Count}");
+                return true;
+
+            case "/sessions":
+                WriteSessions(sessionStore, workspace, output);
+                return true;
+
+            case "/new":
+                history.Clear();
+                AddSystemPrompt(history, context);
+                state.SessionId = NewSessionId();
+                state.ActiveParentEntryId = null;
+                sessionStore.AppendSession(new SessionRecord(
+                    Id: state.SessionId,
+                    ParentSessionId: null,
+                    CreatedAtUtc: DateTimeOffset.UtcNow,
+                    WorkspaceRoot: workspace.RootPath,
+                    Title: null));
+                output.WriteLine($"Started session: {state.SessionId}");
+                return true;
+
+            case "/resume":
+                if (parts.Length < 2)
+                {
+                    error.WriteLine("Missing session id.");
+                    return true;
+                }
+
+                var resumed = sessionStore.ReadSession(parts[1]);
+                if (resumed is null || !string.Equals(resumed.WorkspaceRoot, workspace.RootPath, StringComparison.Ordinal))
+                {
+                    error.WriteLine("Session not found for this workspace.");
+                    return true;
+                }
+
+                history.Clear();
+                AddSystemPrompt(history, context);
+                var resumedEntries = sessionStore.ReadEntries(resumed.Id);
+                var resumedTree = new SessionTree(resumedEntries);
+                state.SessionId = resumed.Id;
+                state.ActiveParentEntryId = resumedTree.FindLatestLeaf();
+                history.AddRange(resumedTree.ToMessages(state.ActiveParentEntryId));
+                output.WriteLine($"Resumed context from session: {resumed.Id}");
+                return true;
+
+            case "/branch":
+                if (parts.Length < 2)
+                {
+                    error.WriteLine("Missing entry id.");
+                    return true;
+                }
+
+                var tree = new SessionTree(sessionStore.ReadEntries(state.SessionId));
+                var branch = tree.BuildBranch(parts[1]);
+                if (branch.Count == 0)
+                {
+                    error.WriteLine($"Branch entry not found: {parts[1]}");
+                    return true;
+                }
+
+                history.Clear();
+                AddSystemPrompt(history, context);
+                history.AddRange(branch.Select(entry => new ChatMessage(entry.Role, entry.Content)));
+                state.ActiveParentEntryId = parts[1];
+                output.WriteLine($"Branched context at entry: {parts[1]}");
                 return true;
 
             case "/skills":
@@ -235,6 +365,35 @@ public sealed class InteractiveChat
 
             default:
                 return false;
+        }
+    }
+
+    private static void AddSystemPrompt(List<ChatMessage> history, AgentContextBundle context)
+    {
+        var systemPrompt = context.BuildSystemPrompt();
+
+        if (!string.IsNullOrWhiteSpace(systemPrompt))
+        {
+            history.Add(new ChatMessage("system", systemPrompt));
+        }
+    }
+
+    private static void WriteSessions(JsonlSessionStore sessionStore, WorkspaceContext workspace, TextWriter output)
+    {
+        var sessions = sessionStore.ReadSessions()
+            .Where(session => string.Equals(session.WorkspaceRoot, workspace.RootPath, StringComparison.Ordinal))
+            .OrderByDescending(session => session.CreatedAtUtc)
+            .ToArray();
+
+        if (sessions.Length == 0)
+        {
+            output.WriteLine("No sessions found.");
+            return;
+        }
+
+        foreach (var session in sessions)
+        {
+            output.WriteLine($"{session.Id}  {session.CreatedAtUtc:O}  {session.Title ?? "(untitled)"}");
         }
     }
 
@@ -322,6 +481,30 @@ public sealed class InteractiveChat
             PayloadJson: payload));
     }
 
+    private static string AppendEntry(
+        JsonlSessionStore sessionStore,
+        string sessionId,
+        string? parentEntryId,
+        string role,
+        string content)
+    {
+        var entryId = $"entry-{DateTimeOffset.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid():N}";
+        sessionStore.AppendEntry(new SessionEntryRecord(
+            EntryId: entryId,
+            ParentEntryId: parentEntryId,
+            SessionId: sessionId,
+            TimestampUtc: DateTimeOffset.UtcNow,
+            Role: role,
+            Content: content));
+
+        return entryId;
+    }
+
+    private static string NewSessionId()
+    {
+        return $"session-{DateTimeOffset.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid():N}";
+    }
+
     private static void AppendErrorEvent(
         JsonlSessionStore sessionStore,
         string sessionId,
@@ -340,5 +523,18 @@ public sealed class InteractiveChat
             TimestampUtc: DateTimeOffset.UtcNow,
             Kind: "model_error",
             PayloadJson: payload));
+    }
+
+    private sealed class ChatState
+    {
+        public ChatState(string sessionId, string? activeParentEntryId)
+        {
+            SessionId = sessionId;
+            ActiveParentEntryId = activeParentEntryId;
+        }
+
+        public string SessionId { get; set; }
+
+        public string? ActiveParentEntryId { get; set; }
     }
 }

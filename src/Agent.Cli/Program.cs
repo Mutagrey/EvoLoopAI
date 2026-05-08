@@ -5,6 +5,7 @@ using Agent.Storage;
 using Agent.Storage.Approvals;
 using Agent.Storage.Audit;
 using Agent.Storage.Configuration;
+using Agent.Storage.Sessions;
 using Agent.Tools.Patches;
 
 var exitCode = await CliProgram.RunAsync(args, Console.In, Console.Out, Console.Error);
@@ -41,6 +42,8 @@ internal static class CliProgram
         {
             "status" => ShowStatus(paths, configurationResult, output),
             "chat" => await StartChatAsync(args.Skip(1).ToArray(), input, paths, configurationResult, output, error),
+            "sessions" => ShowSessions(args.Skip(1).ToArray(), paths, output, error),
+            "resume" => await ResumeChatAsync(args.Skip(1).ToArray(), input, paths, configurationResult, output, error),
             "configure" => Configure(args.Skip(1).ToArray(), paths, configurationStore, configurationResult, output, error),
             "propose-patch" => ProposePatch(args.Skip(1).ToArray(), paths, output, error),
             "diff" => ShowDiff(args.Skip(1).ToArray(), paths, output, error),
@@ -80,6 +83,8 @@ internal static class CliProgram
         TextWriter error)
     {
         var workspacePath = ReadOption(args, "--workspace") ?? ReadOption(args, "-w");
+        var resumeSessionId = ReadOption(args, "--resume");
+        var branchEntryId = ReadOption(args, "--branch");
         var workspace = WorkspaceSelector.Select(workspacePath);
 
         if (!workspace.Exists)
@@ -90,7 +95,78 @@ internal static class CliProgram
         }
 
         var chat = new InteractiveChat(input, output, error);
-        return await chat.RunAsync(paths, configurationResult.Configuration, workspace, CancellationToken.None);
+        return await chat.RunAsync(
+            paths,
+            configurationResult.Configuration,
+            workspace,
+            resumeSessionId,
+            branchEntryId,
+            CancellationToken.None);
+    }
+
+    private static async Task<int> ResumeChatAsync(
+        string[] args,
+        TextReader input,
+        AppDataPaths paths,
+        ConfigurationLoadResult configurationResult,
+        TextWriter output,
+        TextWriter error)
+    {
+        var sessionId = ReadFirstPositional(args, "--workspace", "-w", "--branch");
+
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            error.WriteLine("Missing session id.");
+            return 2;
+        }
+
+        var branchEntryId = ReadOption(args, "--branch");
+        var session = new JsonlSessionStore(paths).ReadSession(sessionId);
+
+        if (session is null)
+        {
+            error.WriteLine($"Session not found: {sessionId}");
+            return 2;
+        }
+
+        var workspace = WorkspaceSelector.Select(session.WorkspaceRoot);
+        var chat = new InteractiveChat(input, output, error);
+        return await chat.RunAsync(
+            paths,
+            configurationResult.Configuration,
+            workspace,
+            sessionId,
+            branchEntryId,
+            CancellationToken.None);
+    }
+
+    private static int ShowSessions(string[] args, AppDataPaths paths, TextWriter output, TextWriter error)
+    {
+        var workspace = ReadWorkspace(args, error);
+
+        if (workspace is null)
+        {
+            return 2;
+        }
+
+        var sessions = new JsonlSessionStore(paths)
+            .ReadSessions()
+            .Where(session => string.Equals(session.WorkspaceRoot, workspace.RootPath, StringComparison.Ordinal))
+            .OrderByDescending(session => session.CreatedAtUtc)
+            .ToArray();
+
+        if (sessions.Length == 0)
+        {
+            output.WriteLine("No sessions found.");
+            return 0;
+        }
+
+        foreach (var session in sessions)
+        {
+            output.WriteLine($"{session.Id}  {session.CreatedAtUtc:O}  {session.Title ?? "(untitled)"}");
+        }
+
+        return 0;
     }
 
     private static int Configure(
@@ -305,12 +381,14 @@ internal static class CliProgram
         output.WriteLine("  agent status");
         output.WriteLine("  agent configure [--init]");
         output.WriteLine("  agent configure --api-base-url <url> --api-key-env <name> --model <model>");
-        output.WriteLine("  agent chat --workspace <path>");
+        output.WriteLine("  agent chat --workspace <path> [--resume <sessionId>] [--branch <entryId>]");
+        output.WriteLine("  agent sessions --workspace <path>");
+        output.WriteLine("  agent resume <sessionId> [--branch <entryId>]");
         output.WriteLine("  agent propose-patch --workspace <path> --path <file> --content <text>");
         output.WriteLine("  agent diff [id] --workspace <path>");
         output.WriteLine("  agent approve <id> --workspace <path>");
         output.WriteLine("  agent reject <id> --workspace <path>");
         output.WriteLine();
-        output.WriteLine("Phase 7 includes explicit approval/rejection gates for pending patch proposals.");
+        output.WriteLine("Phase 9 includes branchable session tree storage and resume commands.");
     }
 }

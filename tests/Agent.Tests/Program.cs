@@ -120,10 +120,11 @@ VerifyReadOnlyFileTools(failures);
 VerifyPatchProposalWorkflow(failures);
 VerifyApprovalGates(failures);
 VerifyResourceLoading(failures);
+VerifySessionTree(failures);
 
 if (failures.Count == 0)
 {
-    Console.WriteLine("Storage, model, runtime, file tool, patch proposal, approval, and resource smoke checks passed.");
+    Console.WriteLine("Storage, model, runtime, file tool, patch proposal, approval, resource, and session tree smoke checks passed.");
     return 0;
 }
 
@@ -507,6 +508,51 @@ static void VerifyResourceLoading(List<string> failures)
     if (expanded != "Fix bug with tests.")
     {
         failures.Add("Prompt template expansion should replace provided placeholders.");
+    }
+}
+
+static void VerifySessionTree(List<string> failures)
+{
+    var appRoot = Path.Combine(Path.GetTempPath(), "LocalCodingAgent.SessionTree", Guid.NewGuid().ToString("N"));
+    var paths = new AppDataPaths(
+        RootDirectory: appRoot,
+        ConfigFilePath: Path.Combine(appRoot, "config.json"),
+        SessionsDirectory: Path.Combine(appRoot, "sessions"),
+        ApprovalsDirectory: Path.Combine(appRoot, "approvals"),
+        AuditLogDirectory: Path.Combine(appRoot, "audit"));
+
+    var store = new JsonlSessionStore(paths);
+    var session = new SessionRecord(
+        Id: "session-tree",
+        ParentSessionId: null,
+        CreatedAtUtc: DateTimeOffset.UtcNow,
+        WorkspaceRoot: "/workspace",
+        Title: "tree");
+    store.AppendSession(session);
+
+    store.AppendEntry(new SessionEntryRecord("u1", null, session.Id, DateTimeOffset.UtcNow, "user", "one"));
+    store.AppendEntry(new SessionEntryRecord("a1", "u1", session.Id, DateTimeOffset.UtcNow, "assistant", "two"));
+    store.AppendEntry(new SessionEntryRecord("u2", "a1", session.Id, DateTimeOffset.UtcNow, "user", "three"));
+    store.AppendEntry(new SessionEntryRecord("branch", "u1", session.Id, DateTimeOffset.UtcNow, "user", "branch"));
+
+    var entries = store.ReadEntries(session.Id);
+    var tree = new SessionTree(entries);
+    var main = tree.BuildBranch("u2");
+    var branch = tree.ToMessages("branch");
+
+    if (store.ReadSession(session.Id)?.Id != session.Id)
+    {
+        failures.Add("Session store should read session records by id.");
+    }
+
+    if (main.Select(entry => entry.EntryId).SequenceEqual(new[] { "u1", "a1", "u2" }) == false)
+    {
+        failures.Add("SessionTree should reconstruct parent entry chains.");
+    }
+
+    if (branch.Count != 2 || branch[0].Content != "one" || branch[1].Content != "branch")
+    {
+        failures.Add("SessionTree should reconstruct branch message context.");
     }
 }
 
