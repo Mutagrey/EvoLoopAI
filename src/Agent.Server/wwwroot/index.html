@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Local Coding Agent</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div>
+        <h1>Local Coding Agent</h1>
+        <p id="workspaceLabel">Workspace unavailable</p>
+      </div>
+      <form id="tokenForm" class="token-form">
+        <label for="tokenInput">API token</label>
+        <input id="tokenInput" name="token" type="password" autocomplete="off" spellcheck="false">
+        <button type="submit">Connect</button>
+      </form>
+    </header>
+
+    <main class="workspace-grid">
+      <aside class="sidebar" aria-label="Sessions">
+        <div class="panel-heading">
+          <h2>Sessions</h2>
+          <button id="refreshButton" type="button">Refresh</button>
+        </div>
+        <div id="statusPanel" class="status-panel"></div>
+        <div id="sessionsList" class="list" role="list"></div>
+      </aside>
+
+      <section class="chat-panel" aria-label="Chat">
+        <div class="panel-heading">
+          <h2>Chat</h2>
+          <button id="newSessionButton" type="button">New</button>
+        </div>
+        <div id="transcript" class="transcript" aria-live="polite"></div>
+        <form id="chatForm" class="composer">
+          <textarea id="messageInput" name="message" rows="4" placeholder="Ask about this workspace"></textarea>
+          <button id="sendButton" type="submit">Send</button>
+        </form>
+      </section>
+
+      <aside class="approvals-panel" aria-label="Approvals">
+        <div class="panel-heading">
+          <h2>Approvals</h2>
+          <span id="approvalCount" class="count">0</span>
+        </div>
+        <div id="approvalsList" class="list" role="list"></div>
+        <pre id="diffViewer" class="diff-viewer" aria-label="Diff"></pre>
+        <div class="approval-actions">
+          <button id="approveButton" type="button" disabled>Approve</button>
+          <button id="rejectButton" type="button" disabled>Reject</button>
+        </div>
+      </aside>
+    </main>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>

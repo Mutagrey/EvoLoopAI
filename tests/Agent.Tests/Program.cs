@@ -6,6 +6,7 @@ using Agent.Core.Configuration;
 using Agent.Core.Context;
 using Agent.Core.Models;
 using Agent.Core.Runtime;
+using Agent.Core.Server;
 using Agent.Core.Sessions;
 using Agent.Core.Workspaces;
 using Agent.Storage.Audit;
@@ -121,10 +122,11 @@ VerifyPatchProposalWorkflow(failures);
 VerifyApprovalGates(failures);
 VerifyResourceLoading(failures);
 VerifySessionTree(failures);
+VerifyLocalhostBinding(failures);
 
 if (failures.Count == 0)
 {
-    Console.WriteLine("Storage, model, runtime, file tool, patch proposal, approval, resource, and session tree smoke checks passed.");
+    Console.WriteLine("Storage, model, runtime, file tool, patch proposal, approval, resource, session tree, and server binding smoke checks passed.");
     return 0;
 }
 
@@ -553,6 +555,29 @@ static void VerifySessionTree(List<string> failures)
     if (branch.Count != 2 || branch[0].Content != "one" || branch[1].Content != "branch")
     {
         failures.Add("SessionTree should reconstruct branch message context.");
+    }
+}
+
+static void VerifyLocalhostBinding(List<string> failures)
+{
+    if (!LocalhostBinding.TryParse("http://127.0.0.1:5057", out _, out _))
+    {
+        failures.Add("Server binding should allow 127.0.0.1.");
+    }
+
+    if (!LocalhostBinding.TryParse("http://localhost:5057", out _, out _))
+    {
+        failures.Add("Server binding should allow localhost.");
+    }
+
+    if (LocalhostBinding.TryParse("http://0.0.0.0:5057", out _, out _))
+    {
+        failures.Add("Server binding should reject non-loopback wildcard addresses.");
+    }
+
+    if (LocalhostBinding.TryParse("http://example.com:5057", out _, out _))
+    {
+        failures.Add("Server binding should reject non-loopback hostnames.");
     }
 }
 

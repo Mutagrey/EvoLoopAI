@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup>
+    <ProjectReference Include="..\Agent.Core\Agent.Core.csproj" />
+    <ProjectReference Include="..\Agent.Storage\Agent.Storage.csproj" />
+    <ProjectReference Include="..\Agent.Tools\Agent.Tools.csproj" />
+  </ItemGroup>
+</Project>
