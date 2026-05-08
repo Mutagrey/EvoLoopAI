@@ -8,6 +8,7 @@ using Agent.Core.Workspaces;
 using Agent.Storage.Audit;
 using Agent.Storage.Configuration;
 using Agent.Storage.Sessions;
+using Agent.Tools.Files;
 
 var failures = new List<string>();
 
@@ -109,10 +110,11 @@ await VerifyModelStreaming(failures);
 await VerifyModelHttpError(failures);
 await VerifyModelCancellation(failures);
 await VerifyAgentRuntime(failures);
+VerifyReadOnlyFileTools(failures);
 
 if (failures.Count == 0)
 {
-    Console.WriteLine("Storage, model, and runtime smoke checks passed.");
+    Console.WriteLine("Storage, model, runtime, and file tool smoke checks passed.");
     return 0;
 }
 
@@ -252,6 +254,89 @@ static async Task VerifyAgentRuntime(List<string> failures)
     if (completed?.AssistantMessage != "Hello")
     {
         failures.Add("Agent runtime should emit final assistant message.");
+    }
+}
+
+static void VerifyReadOnlyFileTools(List<string> failures)
+{
+    var root = Path.Combine(Path.GetTempPath(), "LocalCodingAgent.FileTools", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root);
+    Directory.CreateDirectory(Path.Combine(root, "src"));
+    Directory.CreateDirectory(Path.Combine(root, ".git"));
+
+    File.WriteAllText(Path.Combine(root, "README.md"), "hello workspace");
+    File.WriteAllText(Path.Combine(root, "src", "Program.cs"), "namespace Demo;\n// needle\n");
+    File.WriteAllText(Path.Combine(root, ".git", "config"), "needle should be ignored");
+    File.WriteAllText(Path.Combine(root, "large.txt"), new string('x', FileToolDefaults.MaxReadBytes + 20));
+
+    var outside = Path.Combine(Path.GetTempPath(), $"outside-{Guid.NewGuid():N}.txt");
+    File.WriteAllText(outside, "outside");
+
+    var workspace = WorkspaceSelector.Select(root);
+    var listTool = new ListFilesTool();
+    var readTool = new ReadFileTool();
+    var searchTool = new SearchFilesTool();
+
+    var read = readTool.Read(workspace, "README.md");
+    if (!read.Success || read.Value?.Content != "hello workspace")
+    {
+        failures.Add("ReadFileTool should read files inside workspace.");
+    }
+
+    var traversal = readTool.Read(workspace, Path.Combine("..", Path.GetFileName(outside)));
+    if (traversal.Success)
+    {
+        failures.Add("ReadFileTool should deny traversal outside workspace.");
+    }
+
+    var truncated = readTool.Read(workspace, "large.txt");
+    if (!truncated.Success || !truncated.Truncated)
+    {
+        failures.Add("ReadFileTool should truncate large files.");
+    }
+
+    var listed = listTool.List(workspace, ".", recursive: true);
+    if (!listed.Success || listed.Value is null || listed.Value.All(entry => entry.RelativePath != Path.Combine("src", "Program.cs")))
+    {
+        failures.Add("ListFilesTool should list recursive workspace files.");
+    }
+
+    if (listed.Value?.Any(entry => entry.RelativePath.Contains(".git", StringComparison.OrdinalIgnoreCase)) == true)
+    {
+        failures.Add("ListFilesTool should ignore service directories.");
+    }
+
+    var searched = searchTool.Search(workspace, "needle");
+    if (!searched.Success || searched.Value is null || searched.Value.Count != 1)
+    {
+        failures.Add($"SearchFilesTool should find matches outside ignored directories only. Success={searched.Success}, Count={searched.Value?.Count}, Error={searched.Error}");
+    }
+
+    VerifySymlinkDenied(root, workspace, readTool, failures);
+}
+
+static void VerifySymlinkDenied(
+    string root,
+    WorkspaceContext workspace,
+    ReadFileTool readTool,
+    List<string> failures)
+{
+    var target = Path.Combine(root, "README.md");
+    var link = Path.Combine(root, "README.link");
+
+    try
+    {
+        File.CreateSymbolicLink(link, target);
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+    {
+        return;
+    }
+
+    var readLink = readTool.Read(workspace, "README.link");
+    if (readLink.Success)
+    {
+        failures.Add("ReadFileTool should deny symlink/reparse point reads.");
     }
 }
 

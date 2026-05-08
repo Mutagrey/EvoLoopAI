@@ -1,5 +1,11 @@
 # Agent.Tools
 
-Reserved for Phase 5 and later workspace-safe tools.
+Workspace-safe tool implementations.
 
-This project intentionally contains no tool implementations in Phase 1.
+Phase 5 includes read-only file tools:
+
+- `ListFilesTool`
+- `ReadFileTool`
+- `SearchFilesTool`
+
+Write tools, patching, shell execution, and approval flows are intentionally not implemented yet.

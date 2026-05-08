@@ -14,7 +14,7 @@ This phase intentionally includes no model calls, no tools, no patching workflow
 
 - `src/Agent.Core`: domain-level placeholders for configuration, app-data paths, and workspace selection
 - `src/Agent.Storage`: local configuration and append-only JSONL storage
-- `src/Agent.Tools`: reserved project for future workspace-safe tools
+- `src/Agent.Tools`: workspace-safe read-only file tools
 - `src/Agent.Cli`: basic command-line entry point
 - `tests/Agent.Tests`: dependency-free smoke checks for the skeleton
 - `docs`: migration blueprint and implementation plan
@@ -38,6 +38,8 @@ dotnet run --project src/Agent.Cli -- chat --workspace .
 ```
 
 `chat` starts an interactive CLI session with `/help`, `/status`, and `/quit`. It streams assistant text from the configured OpenAI-compatible `/v1/chat/completions` endpoint and records session events as local JSONL. It does not execute tools or modify files. `configure --init` writes a default local JSON config file. Model configuration stores the API base URL, API-key environment variable name, and default model; it does not store API keys.
+
+Phase 5 includes read-only file tool primitives for list/read/search. They are constrained to the selected workspace root, deny traversal outside that root, skip symlink/reparse paths, enforce size/output limits, and ignore common heavy service directories. They are not wired into model tool execution yet.
 
 Local app data paths are resolved through .NET runtime APIs so they map to `%LOCALAPPDATA%\LocalCodingAgent` on Windows and the platform-local equivalent on macOS/Linux.
 
