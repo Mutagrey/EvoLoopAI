@@ -1,0 +1,40 @@
+# Local Coding Agent
+
+Minimal .NET solution skeleton for a CLI-first, local-first coding agent inspired by Pi's architecture.
+
+This phase intentionally includes no model calls, no tools, no patching workflow, no ASP.NET server, and no web UI.
+
+## Requirements
+
+- Visual Studio Community 2022 or .NET SDK 6.0+
+- No Node.js, npm, Python, Docker, or global package installation
+- The product target is restricted corporate Windows, but the code should remain buildable on macOS/Linux during development.
+
+## Project Layout
+
+- `src/Agent.Core`: domain-level placeholders for configuration, app-data paths, and workspace selection
+- `src/Agent.Storage`: local configuration loading placeholder
+- `src/Agent.Tools`: reserved project for future workspace-safe tools
+- `src/Agent.Cli`: basic command-line entry point
+- `tests/Agent.Tests`: dependency-free smoke checks for the skeleton
+- `docs`: migration blueprint and implementation plan
+
+## Build
+
+```powershell
+dotnet build Agent.sln
+```
+
+The repository includes `NuGet.config` with package sources cleared because Phase 1 has no external dependencies.
+
+## Run
+
+```powershell
+dotnet run --project src/Agent.Cli -- --help
+dotnet run --project src/Agent.Cli -- status
+dotnet run --project src/Agent.Cli -- chat --workspace .
+```
+
+Current commands are placeholders. `chat` validates the selected workspace path and reports local configuration status, but it does not call a model or execute tools.
+
+Local app data paths are resolved through .NET runtime APIs so they map to `%LOCALAPPDATA%\LocalCodingAgent` on Windows and the platform-local equivalent on macOS/Linux.
