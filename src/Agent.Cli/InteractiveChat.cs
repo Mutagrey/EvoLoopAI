@@ -4,6 +4,7 @@ using Agent.Core.Models;
 using Agent.Core.Runtime;
 using Agent.Core.Sessions;
 using Agent.Core.Workspaces;
+using Agent.Storage.Approvals;
 using Agent.Storage.Sessions;
 
 namespace Agent.Cli;
@@ -70,7 +71,7 @@ public sealed class InteractiveChat
 
             if (line.StartsWith("/", StringComparison.Ordinal))
             {
-                if (HandleCommand(line, sessionId, workspace, configuration, history, _output))
+                if (HandleCommand(line, sessionId, workspace, configuration, history, paths, _output, _error))
                 {
                     continue;
                 }
@@ -127,14 +128,19 @@ public sealed class InteractiveChat
         WorkspaceContext workspace,
         AgentConfiguration configuration,
         IReadOnlyCollection<ChatMessage> history,
-        TextWriter output)
+        AppDataPaths paths,
+        TextWriter output,
+        TextWriter error)
     {
-        switch (command.ToLowerInvariant())
+        var parts = command.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+
+        switch (parts[0].ToLowerInvariant())
         {
             case "/help":
                 output.WriteLine("Commands:");
                 output.WriteLine("  /help   Show commands");
                 output.WriteLine("  /status Show session status");
+                output.WriteLine("  /diff   Show pending patch proposals");
                 output.WriteLine("  /quit   Exit chat");
                 return true;
 
@@ -143,6 +149,11 @@ public sealed class InteractiveChat
                 output.WriteLine($"Workspace: {workspace.RootPath}");
                 output.WriteLine($"Model: {configuration.DefaultModel}");
                 output.WriteLine($"Messages in memory: {history.Count}");
+                return true;
+
+            case "/diff":
+                var id = parts.Length > 1 ? parts[1] : null;
+                DiffCommand.Show(new ApprovalStore(paths), workspace, id, output, error);
                 return true;
 
             default:

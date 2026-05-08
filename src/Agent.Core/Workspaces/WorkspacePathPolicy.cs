@@ -48,6 +48,45 @@ public sealed class WorkspacePathPolicy
         return WorkspacePathResolution.Allowed(fullPath);
     }
 
+    public WorkspacePathResolution ResolveWritableFileTarget(string requestedPath)
+    {
+        if (string.IsNullOrWhiteSpace(requestedPath))
+        {
+            return WorkspacePathResolution.Denied(_rootPath, "Path is empty.");
+        }
+
+        var fullPath = ResolveFullPath(requestedPath);
+
+        if (!IsInsideWorkspace(fullPath))
+        {
+            return WorkspacePathResolution.Denied(fullPath, "Path is outside the workspace root.");
+        }
+
+        if (Directory.Exists(fullPath))
+        {
+            return WorkspacePathResolution.Denied(fullPath, "Patch target is a directory.");
+        }
+
+        var parent = Directory.GetParent(fullPath);
+
+        if (parent is null || !Directory.Exists(parent.FullName))
+        {
+            return WorkspacePathResolution.Denied(fullPath, "Patch target parent directory does not exist.");
+        }
+
+        if (!IsInsideWorkspace(parent.FullName))
+        {
+            return WorkspacePathResolution.Denied(fullPath, "Patch target parent is outside the workspace root.");
+        }
+
+        if (HasReparsePointInPath(File.Exists(fullPath) ? fullPath : parent.FullName))
+        {
+            return WorkspacePathResolution.Denied(fullPath, "Patch target path contains a symlink or reparse point.");
+        }
+
+        return WorkspacePathResolution.Allowed(fullPath);
+    }
+
     public string ToWorkspaceRelativePath(string fullPath)
     {
         var normalized = Path.GetFullPath(fullPath);

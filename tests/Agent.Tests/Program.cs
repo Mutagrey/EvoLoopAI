@@ -6,9 +6,11 @@ using Agent.Core.Runtime;
 using Agent.Core.Sessions;
 using Agent.Core.Workspaces;
 using Agent.Storage.Audit;
+using Agent.Storage.Approvals;
 using Agent.Storage.Configuration;
 using Agent.Storage.Sessions;
 using Agent.Tools.Files;
+using Agent.Tools.Patches;
 
 var failures = new List<string>();
 
@@ -111,10 +113,11 @@ await VerifyModelHttpError(failures);
 await VerifyModelCancellation(failures);
 await VerifyAgentRuntime(failures);
 VerifyReadOnlyFileTools(failures);
+VerifyPatchProposalWorkflow(failures);
 
 if (failures.Count == 0)
 {
-    Console.WriteLine("Storage, model, runtime, and file tool smoke checks passed.");
+    Console.WriteLine("Storage, model, runtime, file tool, and patch proposal smoke checks passed.");
     return 0;
 }
 
@@ -313,6 +316,54 @@ static void VerifyReadOnlyFileTools(List<string> failures)
     }
 
     VerifySymlinkDenied(root, workspace, readTool, failures);
+}
+
+static void VerifyPatchProposalWorkflow(List<string> failures)
+{
+    var root = Path.Combine(Path.GetTempPath(), "LocalCodingAgent.Patches", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root);
+    File.WriteAllText(Path.Combine(root, "note.txt"), "old\n");
+
+    var appRoot = Path.Combine(Path.GetTempPath(), "LocalCodingAgent.PatchStore", Guid.NewGuid().ToString("N"));
+    var paths = new AppDataPaths(
+        RootDirectory: appRoot,
+        ConfigFilePath: Path.Combine(appRoot, "config.json"),
+        SessionsDirectory: Path.Combine(appRoot, "sessions"),
+        ApprovalsDirectory: Path.Combine(appRoot, "approvals"),
+        AuditLogDirectory: Path.Combine(appRoot, "audit"));
+
+    var workspace = WorkspaceSelector.Select(root);
+    var store = new ApprovalStore(paths);
+    var service = new PatchProposalService(store);
+    var result = service.ProposeFileReplacement(workspace, "note.txt", "new\n");
+
+    if (!result.Success || result.Approval is null)
+    {
+        failures.Add($"Patch proposal should succeed for workspace file. Error={result.Error}");
+        return;
+    }
+
+    if (File.ReadAllText(Path.Combine(root, "note.txt")) != "old\n")
+    {
+        failures.Add("Patch proposal must not modify target file.");
+    }
+
+    if (!result.Approval.Diff.Contains("-old", StringComparison.Ordinal)
+        || !result.Approval.Diff.Contains("+new", StringComparison.Ordinal))
+    {
+        failures.Add("Patch proposal should create a unified diff.");
+    }
+
+    if (store.ListPending(workspace.RootPath).Count != 1)
+    {
+        failures.Add("Patch proposal should persist one pending approval.");
+    }
+
+    var denied = service.ProposeFileReplacement(workspace, "../outside.txt", "bad");
+    if (denied.Success)
+    {
+        failures.Add("Patch proposal should deny targets outside workspace.");
+    }
 }
 
 static void VerifySymlinkDenied(

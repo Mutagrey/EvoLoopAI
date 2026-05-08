@@ -35,11 +35,15 @@ dotnet run --project src/Agent.Cli -- status
 dotnet run --project src/Agent.Cli -- configure --init
 dotnet run --project src/Agent.Cli -- configure --api-base-url https://api.example.com/v1 --api-key-env LOCAL_AGENT_API_KEY --model corporate-model
 dotnet run --project src/Agent.Cli -- chat --workspace .
+dotnet run --project src/Agent.Cli -- propose-patch --workspace . --path README.md --content "replacement text"
+dotnet run --project src/Agent.Cli -- diff --workspace .
 ```
 
 `chat` starts an interactive CLI session with `/help`, `/status`, and `/quit`. It streams assistant text from the configured OpenAI-compatible `/v1/chat/completions` endpoint and records session events as local JSONL. It does not execute tools or modify files. `configure --init` writes a default local JSON config file. Model configuration stores the API base URL, API-key environment variable name, and default model; it does not store API keys.
 
 Phase 5 includes read-only file tool primitives for list/read/search. They are constrained to the selected workspace root, deny traversal outside that root, skip symlink/reparse paths, enforce size/output limits, and ignore common heavy service directories. They are not wired into model tool execution yet.
+
+Phase 6 includes patch proposal generation. `propose-patch` validates the target path, creates a unified diff, and stores a pending approval record locally. It does not modify files. Use `diff` or chat `/diff` to review pending proposals.
 
 Local app data paths are resolved through .NET runtime APIs so they map to `%LOCALAPPDATA%\LocalCodingAgent` on Windows and the platform-local equivalent on macOS/Linux.
 

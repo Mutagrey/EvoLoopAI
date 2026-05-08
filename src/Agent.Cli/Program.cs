@@ -2,7 +2,9 @@ using Agent.Cli;
 using Agent.Core.Configuration;
 using Agent.Core.Workspaces;
 using Agent.Storage;
+using Agent.Storage.Approvals;
 using Agent.Storage.Configuration;
+using Agent.Tools.Patches;
 
 var exitCode = await CliProgram.RunAsync(args, Console.In, Console.Out, Console.Error);
 return exitCode;
@@ -39,6 +41,8 @@ internal static class CliProgram
             "status" => ShowStatus(paths, configurationResult, output),
             "chat" => await StartChatAsync(args.Skip(1).ToArray(), input, paths, configurationResult, output, error),
             "configure" => Configure(args.Skip(1).ToArray(), paths, configurationStore, configurationResult, output, error),
+            "propose-patch" => ProposePatch(args.Skip(1).ToArray(), paths, output, error),
+            "diff" => ShowDiff(args.Skip(1).ToArray(), paths, output, error),
             _ => UnknownCommand(args[0], error)
         };
     }
@@ -141,6 +145,63 @@ internal static class CliProgram
         return 0;
     }
 
+    private static int ProposePatch(string[] args, AppDataPaths paths, TextWriter output, TextWriter error)
+    {
+        var workspacePath = ReadOption(args, "--workspace") ?? ReadOption(args, "-w");
+        var targetPath = ReadOption(args, "--path");
+        var content = ReadOption(args, "--content");
+
+        if (string.IsNullOrWhiteSpace(targetPath))
+        {
+            error.WriteLine("Missing --path.");
+            return 2;
+        }
+
+        if (content is null)
+        {
+            error.WriteLine("Missing --content.");
+            return 2;
+        }
+
+        var workspace = WorkspaceSelector.Select(workspacePath);
+
+        if (!workspace.Exists)
+        {
+            error.WriteLine(workspace.Warning);
+            error.WriteLine($"Requested workspace: {workspace.RootPath}");
+            return 2;
+        }
+
+        var service = new PatchProposalService(new ApprovalStore(paths));
+        var result = service.ProposeFileReplacement(workspace, targetPath, content);
+
+        if (!result.Success || result.Approval is null)
+        {
+            error.WriteLine(result.Error);
+            return 2;
+        }
+
+        output.WriteLine($"Patch proposal created: {result.Approval.Id}");
+        output.WriteLine("Run `agent diff` to review pending proposals.");
+        return 0;
+    }
+
+    private static int ShowDiff(string[] args, AppDataPaths paths, TextWriter output, TextWriter error)
+    {
+        var workspacePath = ReadOption(args, "--workspace") ?? ReadOption(args, "-w");
+        var id = ReadFirstPositional(args, "--workspace", "-w");
+        var workspace = WorkspaceSelector.Select(workspacePath);
+
+        if (!workspace.Exists)
+        {
+            error.WriteLine(workspace.Warning);
+            error.WriteLine($"Requested workspace: {workspace.RootPath}");
+            return 2;
+        }
+
+        return DiffCommand.Show(new ApprovalStore(paths), workspace, id, output, error);
+    }
+
     private static void WriteModelConfiguration(AgentConfiguration configuration, TextWriter output)
     {
         output.WriteLine($"API base URL: {DisplayValue(configuration.ApiBaseUrl)}");
@@ -173,6 +234,25 @@ internal static class CliProgram
         return null;
     }
 
+    private static string? ReadFirstPositional(string[] args, params string[] optionsWithValues)
+    {
+        for (var i = 0; i < args.Length; i++)
+        {
+            if (optionsWithValues.Any(option => string.Equals(args[i], option, StringComparison.OrdinalIgnoreCase)))
+            {
+                i++;
+                continue;
+            }
+
+            if (!args[i].StartsWith("-", StringComparison.Ordinal))
+            {
+                return args[i];
+            }
+        }
+
+        return null;
+    }
+
     private static void WriteHelp(TextWriter output)
     {
         output.WriteLine("Local Coding Agent");
@@ -182,7 +262,9 @@ internal static class CliProgram
         output.WriteLine("  agent configure [--init]");
         output.WriteLine("  agent configure --api-base-url <url> --api-key-env <name> --model <model>");
         output.WriteLine("  agent chat --workspace <path>");
+        output.WriteLine("  agent propose-patch --workspace <path> --path <file> --content <text>");
+        output.WriteLine("  agent diff [id] --workspace <path>");
         output.WriteLine();
-        output.WriteLine("Phase 4 includes interactive CLI chat with streaming model output and session JSONL recording.");
+        output.WriteLine("Phase 6 includes pending patch proposal diffs. Patch application is not implemented yet.");
     }
 }
