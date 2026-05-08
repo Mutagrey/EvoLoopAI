@@ -1,14 +1,15 @@
+using Agent.Cli;
 using Agent.Core.Configuration;
 using Agent.Core.Workspaces;
 using Agent.Storage;
 using Agent.Storage.Configuration;
 
-var exitCode = CliProgram.Run(args, Console.Out, Console.Error);
+var exitCode = await CliProgram.RunAsync(args, Console.In, Console.Out, Console.Error);
 return exitCode;
 
 internal static class CliProgram
 {
-    public static int Run(string[] args, TextWriter output, TextWriter error)
+    public static async Task<int> RunAsync(string[] args, TextReader input, TextWriter output, TextWriter error)
     {
         if (args.Length == 0 || IsHelp(args[0]))
         {
@@ -36,7 +37,7 @@ internal static class CliProgram
         return args[0].ToLowerInvariant() switch
         {
             "status" => ShowStatus(paths, configurationResult, output),
-            "chat" => StartChatPlaceholder(args.Skip(1).ToArray(), paths, configurationResult, output, error),
+            "chat" => await StartChatAsync(args.Skip(1).ToArray(), input, paths, configurationResult, output, error),
             "configure" => Configure(args.Skip(1).ToArray(), paths, configurationStore, configurationResult, output, error),
             _ => UnknownCommand(args[0], error)
         };
@@ -63,8 +64,9 @@ internal static class CliProgram
         return 0;
     }
 
-    private static int StartChatPlaceholder(
+    private static async Task<int> StartChatAsync(
         string[] args,
+        TextReader input,
         AppDataPaths paths,
         ConfigurationLoadResult configurationResult,
         TextWriter output,
@@ -80,12 +82,8 @@ internal static class CliProgram
             return 2;
         }
 
-        output.WriteLine("CLI chat placeholder");
-        output.WriteLine($"Workspace: {workspace.RootPath}");
-        output.WriteLine($"App data: {paths.RootDirectory}");
-        output.WriteLine($"Config loaded: {configurationResult.Exists}");
-        output.WriteLine("Model calls, tools, patching, and approvals are not implemented yet.");
-        return 0;
+        var chat = new InteractiveChat(input, output, error);
+        return await chat.RunAsync(paths, configurationResult.Configuration, workspace, CancellationToken.None);
     }
 
     private static int Configure(
@@ -185,6 +183,6 @@ internal static class CliProgram
         output.WriteLine("  agent configure --api-base-url <url> --api-key-env <name> --model <model>");
         output.WriteLine("  agent chat --workspace <path>");
         output.WriteLine();
-        output.WriteLine("Phase 3 includes OpenAI-compatible chat-completions client configuration.");
+        output.WriteLine("Phase 4 includes interactive CLI chat with streaming model output and session JSONL recording.");
     }
 }

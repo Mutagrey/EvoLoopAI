@@ -2,6 +2,7 @@ using System.Net;
 using Agent.Core.Audit;
 using Agent.Core.Configuration;
 using Agent.Core.Models;
+using Agent.Core.Runtime;
 using Agent.Core.Sessions;
 using Agent.Core.Workspaces;
 using Agent.Storage.Audit;
@@ -107,10 +108,11 @@ if (auditLog.ReadAll().Count != 1)
 await VerifyModelStreaming(failures);
 await VerifyModelHttpError(failures);
 await VerifyModelCancellation(failures);
+await VerifyAgentRuntime(failures);
 
 if (failures.Count == 0)
 {
-    Console.WriteLine("Storage and model smoke checks passed.");
+    Console.WriteLine("Storage, model, and runtime smoke checks passed.");
     return 0;
 }
 
@@ -229,6 +231,30 @@ static async Task<List<ModelStreamEvent>> CollectAsync(IAsyncEnumerable<ModelStr
     return collected;
 }
 
+static async Task VerifyAgentRuntime(List<string> failures)
+{
+    var runtime = new AgentRuntime(new FakeModelClient(), "test-model");
+    var events = new List<AgentRuntimeEvent>();
+
+    await foreach (var runtimeEvent in runtime.RunTurnAsync(Array.Empty<ChatMessage>(), "Hi", CancellationToken.None))
+    {
+        events.Add(runtimeEvent);
+    }
+
+    var text = string.Concat(events.OfType<AgentAssistantTextDelta>().Select(delta => delta.Text));
+    var completed = events.OfType<AgentTurnCompleted>().SingleOrDefault();
+
+    if (text != "Hello")
+    {
+        failures.Add("Agent runtime should stream assistant text deltas.");
+    }
+
+    if (completed?.AssistantMessage != "Hello")
+    {
+        failures.Add("Agent runtime should emit final assistant message.");
+    }
+}
+
 internal sealed class FakeHandler : HttpMessageHandler
 {
     private readonly Func<HttpRequestMessage, CancellationToken, HttpResponseMessage> _send;
@@ -243,5 +269,18 @@ internal sealed class FakeHandler : HttpMessageHandler
         CancellationToken cancellationToken)
     {
         return Task.FromResult(_send(request, cancellationToken));
+    }
+}
+
+internal sealed class FakeModelClient : IModelClient
+{
+    public async IAsyncEnumerable<ModelStreamEvent> StreamChatAsync(
+        ChatCompletionRequest request,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await Task.Yield();
+        yield return new ModelTextDelta("Hel");
+        yield return new ModelTextDelta("lo");
+        yield return new ModelCompleted();
     }
 }

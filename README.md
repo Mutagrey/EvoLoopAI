@@ -37,7 +37,7 @@ dotnet run --project src/Agent.Cli -- configure --api-base-url https://api.examp
 dotnet run --project src/Agent.Cli -- chat --workspace .
 ```
 
-Current commands are placeholders. `chat` validates the selected workspace path and reports local configuration status, but it does not run the agent loop or execute tools. `configure --init` writes a default local JSON config file. Model configuration stores the API base URL, API-key environment variable name, and default model; it does not store API keys.
+`chat` starts an interactive CLI session with `/help`, `/status`, and `/quit`. It streams assistant text from the configured OpenAI-compatible `/v1/chat/completions` endpoint and records session events as local JSONL. It does not execute tools or modify files. `configure --init` writes a default local JSON config file. Model configuration stores the API base URL, API-key environment variable name, and default model; it does not store API keys.
 
 Local app data paths are resolved through .NET runtime APIs so they map to `%LOCALAPPDATA%\LocalCodingAgent` on Windows and the platform-local equivalent on macOS/Linux.
 
