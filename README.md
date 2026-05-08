@@ -13,7 +13,7 @@ This phase intentionally includes no model calls, no tools, no patching workflow
 ## Project Layout
 
 - `src/Agent.Core`: domain-level placeholders for configuration, app-data paths, and workspace selection
-- `src/Agent.Storage`: local configuration loading placeholder
+- `src/Agent.Storage`: local configuration and append-only JSONL storage
 - `src/Agent.Tools`: reserved project for future workspace-safe tools
 - `src/Agent.Cli`: basic command-line entry point
 - `tests/Agent.Tests`: dependency-free smoke checks for the skeleton
@@ -32,9 +32,13 @@ The repository includes `NuGet.config` with package sources cleared because Phas
 ```powershell
 dotnet run --project src/Agent.Cli -- --help
 dotnet run --project src/Agent.Cli -- status
+dotnet run --project src/Agent.Cli -- configure --init
+dotnet run --project src/Agent.Cli -- configure --api-base-url https://api.example.com/v1 --api-key-env LOCAL_AGENT_API_KEY --model corporate-model
 dotnet run --project src/Agent.Cli -- chat --workspace .
 ```
 
-Current commands are placeholders. `chat` validates the selected workspace path and reports local configuration status, but it does not call a model or execute tools.
+Current commands are placeholders. `chat` validates the selected workspace path and reports local configuration status, but it does not run the agent loop or execute tools. `configure --init` writes a default local JSON config file. Model configuration stores the API base URL, API-key environment variable name, and default model; it does not store API keys.
 
 Local app data paths are resolved through .NET runtime APIs so they map to `%LOCALAPPDATA%\LocalCodingAgent` on Windows and the platform-local equivalent on macOS/Linux.
+
+For sandboxed development environments, set `LOCAL_CODING_AGENT_HOME` to a writable directory to override the default app-data root.

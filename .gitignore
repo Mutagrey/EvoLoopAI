@@ -3,5 +3,6 @@ obj/
 .vs/
 .vscode/
 TestResults/
+.local-agent/
 *.user
 *.suo

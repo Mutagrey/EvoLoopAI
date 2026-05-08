@@ -13,6 +13,13 @@ public static class AppDataDirectory
 
     public static AppDataPaths Resolve()
     {
+        var overrideRoot = Environment.GetEnvironmentVariable("LOCAL_CODING_AGENT_HOME");
+
+        if (!string.IsNullOrWhiteSpace(overrideRoot))
+        {
+            return FromRoot(Path.GetFullPath(overrideRoot));
+        }
+
         var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
 
         if (string.IsNullOrWhiteSpace(localAppData))
@@ -28,8 +35,11 @@ public static class AppDataDirectory
                 : Path.Combine(userProfile, ".local", "share");
         }
 
-        var root = Path.Combine(localAppData, ApplicationDirectoryName);
+        return FromRoot(Path.Combine(localAppData, ApplicationDirectoryName));
+    }
 
+    private static AppDataPaths FromRoot(string root)
+    {
         return new AppDataPaths(
             RootDirectory: root,
             ConfigFilePath: Path.Combine(root, "config.json"),

@@ -11,4 +11,6 @@ public sealed class AgentConfiguration
     public string? ApiKeyEnvironmentVariable { get; set; }
 
     public string? DefaultModel { get; set; }
+
+    public List<string> RecentWorkspaces { get; set; } = new();
 }

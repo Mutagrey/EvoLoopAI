@@ -1,5 +1,6 @@
 using Agent.Core.Configuration;
 using Agent.Core.Workspaces;
+using Agent.Storage;
 using Agent.Storage.Configuration;
 
 var exitCode = CliProgram.Run(args, Console.Out, Console.Error);
@@ -16,6 +17,19 @@ internal static class CliProgram
         }
 
         var paths = AppDataDirectory.Resolve();
+
+        try
+        {
+            AppStorageInitializer.EnsureCreated(paths);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            error.WriteLine($"Cannot initialize local app data directory: {paths.RootDirectory}");
+            error.WriteLine(ex.Message);
+            error.WriteLine("Set LOCAL_CODING_AGENT_HOME to a writable directory to override the default path.");
+            return 3;
+        }
+
         var configurationStore = new JsonConfigurationStore();
         var configurationResult = configurationStore.Load(paths);
 
@@ -23,7 +37,7 @@ internal static class CliProgram
         {
             "status" => ShowStatus(paths, configurationResult, output),
             "chat" => StartChatPlaceholder(args.Skip(1).ToArray(), paths, configurationResult, output, error),
-            "configure" => ShowConfigurePlaceholder(paths, output),
+            "configure" => Configure(args.Skip(1).ToArray(), paths, configurationStore, configurationResult, output, error),
             _ => UnknownCommand(args[0], error)
         };
     }
@@ -70,16 +84,75 @@ internal static class CliProgram
         output.WriteLine($"Workspace: {workspace.RootPath}");
         output.WriteLine($"App data: {paths.RootDirectory}");
         output.WriteLine($"Config loaded: {configurationResult.Exists}");
-        output.WriteLine("Model calls, tools, patching, and approvals are not implemented in Phase 1.");
+        output.WriteLine("Model calls, tools, patching, and approvals are not implemented yet.");
         return 0;
     }
 
-    private static int ShowConfigurePlaceholder(AppDataPaths paths, TextWriter output)
+    private static int Configure(
+        string[] args,
+        AppDataPaths paths,
+        JsonConfigurationStore configurationStore,
+        ConfigurationLoadResult configurationResult,
+        TextWriter output,
+        TextWriter error)
     {
-        output.WriteLine("Configuration placeholder");
+        var apiBaseUrl = ReadOption(args, "--api-base-url");
+        var apiKeyEnv = ReadOption(args, "--api-key-env");
+        var model = ReadOption(args, "--model");
+
+        if (args.Any(arg => string.Equals(arg, "--init", StringComparison.OrdinalIgnoreCase)))
+        {
+            configurationStore.Save(paths, configurationResult.Configuration);
+            output.WriteLine("Configuration initialized.");
+            output.WriteLine($"Config file path: {paths.ConfigFilePath}");
+            return 0;
+        }
+
+        if (apiBaseUrl is not null || apiKeyEnv is not null || model is not null)
+        {
+            if (apiBaseUrl is not null && !Uri.TryCreate(apiBaseUrl, UriKind.Absolute, out _))
+            {
+                error.WriteLine("Invalid --api-base-url. Use an absolute URL such as https://api.example.com/v1.");
+                return 2;
+            }
+
+            var configuration = configurationResult.Configuration;
+            configuration.ApiBaseUrl = apiBaseUrl ?? configuration.ApiBaseUrl;
+            configuration.ApiKeyEnvironmentVariable = apiKeyEnv ?? configuration.ApiKeyEnvironmentVariable;
+            configuration.DefaultModel = model ?? configuration.DefaultModel;
+
+            configurationStore.Save(paths, configuration);
+            output.WriteLine("Configuration updated.");
+            WriteModelConfiguration(configuration, output);
+            return 0;
+        }
+
+        output.WriteLine("Configuration");
         output.WriteLine($"Config file path: {paths.ConfigFilePath}");
-        output.WriteLine("Configuration writing is planned for Phase 2.");
+        output.WriteLine($"Config exists: {configurationResult.Exists}");
+        output.WriteLine($"Schema version: {configurationResult.Configuration.SchemaVersion}");
+        WriteModelConfiguration(configurationResult.Configuration, output);
+
+        if (!string.IsNullOrWhiteSpace(configurationResult.Warning))
+        {
+            output.WriteLine($"Warning: {configurationResult.Warning}");
+        }
+
+        output.WriteLine("Run `agent configure --init` to create the default local config file.");
+        output.WriteLine("Run `agent configure --api-base-url <url> --api-key-env <name> --model <model>` to configure model access.");
         return 0;
+    }
+
+    private static void WriteModelConfiguration(AgentConfiguration configuration, TextWriter output)
+    {
+        output.WriteLine($"API base URL: {DisplayValue(configuration.ApiBaseUrl)}");
+        output.WriteLine($"API key env var: {DisplayValue(configuration.ApiKeyEnvironmentVariable)}");
+        output.WriteLine($"Default model: {DisplayValue(configuration.DefaultModel)}");
+    }
+
+    private static string DisplayValue(string? value)
+    {
+        return string.IsNullOrWhiteSpace(value) ? "(not set)" : value;
     }
 
     private static int UnknownCommand(string command, TextWriter error)
@@ -108,9 +181,10 @@ internal static class CliProgram
         output.WriteLine();
         output.WriteLine("Usage:");
         output.WriteLine("  agent status");
-        output.WriteLine("  agent configure");
+        output.WriteLine("  agent configure [--init]");
+        output.WriteLine("  agent configure --api-base-url <url> --api-key-env <name> --model <model>");
         output.WriteLine("  agent chat --workspace <path>");
         output.WriteLine();
-        output.WriteLine("Phase 1 includes only CLI skeleton, configuration loading placeholder, app-data path resolution, and workspace selection placeholder.");
+        output.WriteLine("Phase 3 includes OpenAI-compatible chat-completions client configuration.");
     }
 }
