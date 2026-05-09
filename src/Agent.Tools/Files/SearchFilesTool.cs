@@ -1,9 +1,43 @@
 using Agent.Core.Workspaces;
+using Agent.Tools.Tooling;
 
 namespace Agent.Tools.Files;
 
 public sealed class SearchFilesTool
 {
+    private readonly BundledToolResolver? _toolResolver;
+
+    public SearchFilesTool(BundledToolResolver? toolResolver = null)
+    {
+        _toolResolver = toolResolver;
+    }
+
+    public async Task<FileToolResult<IReadOnlyList<SearchMatch>>> SearchAsync(
+        WorkspaceContext workspace,
+        string query,
+        string? path = null,
+        int maxMatches = FileToolDefaults.MaxSearchMatches,
+        CancellationToken cancellationToken = default)
+    {
+        if (_toolResolver?.Resolve("rg") is { } ripgrepPath)
+        {
+            var rgResult = await SearchWithRipgrepAsync(
+                workspace,
+                query,
+                path,
+                maxMatches,
+                ripgrepPath,
+                cancellationToken);
+
+            if (rgResult.Success)
+            {
+                return rgResult;
+            }
+        }
+
+        return Search(workspace, query, path, maxMatches);
+    }
+
     public FileToolResult<IReadOnlyList<SearchMatch>> Search(
         WorkspaceContext workspace,
         string query,
@@ -38,6 +72,92 @@ public sealed class SearchFilesTool
         }
 
         return new FileToolResult<IReadOnlyList<SearchMatch>>(true, matches, null, truncated || matches.Count >= maxMatches);
+    }
+
+    private static async Task<FileToolResult<IReadOnlyList<SearchMatch>>> SearchWithRipgrepAsync(
+        WorkspaceContext workspace,
+        string query,
+        string? path,
+        int maxMatches,
+        string ripgrepPath,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            return new FileToolResult<IReadOnlyList<SearchMatch>>(false, null, "Search query is empty.");
+        }
+
+        var policy = new WorkspacePathPolicy(workspace);
+        var resolution = policy.ResolveExistingPath(path, allowFile: false, allowDirectory: true);
+
+        if (!resolution.IsAllowed)
+        {
+            return new FileToolResult<IReadOnlyList<SearchMatch>>(false, null, resolution.DenialReason);
+        }
+
+        var relativeSearchRoot = policy.ToWorkspaceRelativePath(resolution.FullPath);
+        var args = new List<string>
+        {
+            "--line-number",
+            "--no-heading",
+            "--color",
+            "never",
+            "--smart-case",
+            query,
+            relativeSearchRoot == "." ? "." : relativeSearchRoot
+        };
+
+        var result = await ProcessRunner.RunAsync(
+            ripgrepPath,
+            args,
+            workspace.RootPath,
+            TimeSpan.FromSeconds(20),
+            FileToolDefaults.MaxReadBytes,
+            cancellationToken);
+
+        if (!result.Success && string.IsNullOrWhiteSpace(result.StdOut))
+        {
+            return new FileToolResult<IReadOnlyList<SearchMatch>>(false, null, result.StdErr);
+        }
+
+        var matches = result.StdOut
+            .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(ParseRipgrepLine)
+            .Where(match => match is not null)
+            .Cast<SearchMatch>()
+            .Take(maxMatches)
+            .ToArray();
+
+        return new FileToolResult<IReadOnlyList<SearchMatch>>(
+            true,
+            matches,
+            null,
+            result.StdOut.Contains("[truncated]", StringComparison.Ordinal) || matches.Length >= maxMatches);
+    }
+
+    private static SearchMatch? ParseRipgrepLine(string line)
+    {
+        var firstSeparator = line.IndexOf(':');
+        if (firstSeparator <= 0)
+        {
+            return null;
+        }
+
+        var secondSeparator = line.IndexOf(':', firstSeparator + 1);
+        if (secondSeparator <= firstSeparator)
+        {
+            return null;
+        }
+
+        if (!int.TryParse(line[(firstSeparator + 1)..secondSeparator], out var lineNumber))
+        {
+            return null;
+        }
+
+        return new SearchMatch(
+            line[..firstSeparator],
+            lineNumber,
+            line[(secondSeparator + 1)..]);
     }
 
     private static IEnumerable<FileInfo> EnumerateCandidateFiles(string directoryPath)

@@ -19,13 +19,13 @@ public static class DiffCommand
 
             if (request is null || request.Status != ApprovalStatus.Pending)
             {
-                error.WriteLine($"No pending patch proposal found for id: {id}");
+                error.WriteLine($"No pending approval found for id: {id}");
                 return 2;
             }
 
             if (!string.Equals(request.WorkspaceRoot, workspace.RootPath, StringComparison.Ordinal))
             {
-                error.WriteLine("Patch proposal belongs to a different workspace.");
+                error.WriteLine("Approval request belongs to a different workspace.");
                 return 2;
             }
 
@@ -37,7 +37,7 @@ public static class DiffCommand
 
         if (pending.Count == 0)
         {
-            output.WriteLine("No pending patch proposals.");
+            output.WriteLine("No pending approvals.");
             return 0;
         }
 
@@ -51,10 +51,19 @@ public static class DiffCommand
 
     private static void WriteOne(ApprovalRequest request, TextWriter output)
     {
-        output.WriteLine($"Proposal: {request.Id}");
+        output.WriteLine($"Approval: {request.Id}");
+        output.WriteLine($"Operation: {request.OperationType}");
         output.WriteLine($"Status: {request.Status}");
         output.WriteLine($"Targets: {string.Join(", ", request.TargetPaths)}");
         output.WriteLine($"Created: {request.CreatedAtUtc:O}");
+        if (request.OperationType == "shell")
+        {
+            output.WriteLine($"Command: {request.Command}");
+            output.WriteLine($"Working directory: {request.WorkingDirectory}");
+            output.WriteLine($"Timeout seconds: {request.TimeoutSeconds}");
+            return;
+        }
+
         output.WriteLine(request.Diff);
     }
 }

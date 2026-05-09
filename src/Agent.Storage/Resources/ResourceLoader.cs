@@ -13,7 +13,9 @@ public sealed class ResourceLoader
         return new AgentContextBundle(
             LoadAgentsInstructions(paths, workspace),
             LoadSkills(paths, workspace),
-            LoadPrompts(paths, workspace));
+            LoadPrompts(paths, workspace),
+            LoadSystemPromptOverride(workspace),
+            LoadAppendedSystemPrompts(workspace));
     }
 
     public AgentsInstructions LoadAgentsInstructions(AppDataPaths paths, WorkspaceContext workspace)
@@ -29,12 +31,15 @@ public sealed class ResourceLoader
     {
         return LoadResourceFiles(
                 Path.Combine(paths.RootDirectory, "skills"),
-                Path.Combine(workspace.RootPath, ".agent", "skills"))
+                Path.Combine(workspace.RootPath, ".agent", "skills"),
+                Path.Combine(workspace.RootPath, ".pi", "skills"))
             .Select(file => new SkillResource(
                 NameFromPath(file),
                 ExtractDescription(file.Content),
                 file.Path,
                 file.Content))
+            .GroupBy(skill => skill.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(group => group.Last())
             .OrderBy(skill => skill.Name, StringComparer.OrdinalIgnoreCase)
             .ToArray();
     }
@@ -43,10 +48,29 @@ public sealed class ResourceLoader
     {
         return LoadResourceFiles(
                 Path.Combine(paths.RootDirectory, "prompts"),
-                Path.Combine(workspace.RootPath, ".agent", "prompts"))
+                Path.Combine(workspace.RootPath, ".agent", "prompts"),
+                Path.Combine(workspace.RootPath, ".pi", "prompts"))
             .Select(file => new PromptTemplate(NameFromPath(file), file.Path, file.Content))
+            .GroupBy(prompt => prompt.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(group => group.Last())
             .OrderBy(prompt => prompt.Name, StringComparer.OrdinalIgnoreCase)
             .ToArray();
+    }
+
+    private static InstructionFile? LoadSystemPromptOverride(WorkspaceContext workspace)
+    {
+        var path = Path.Combine(workspace.RootPath, ".pi", "SYSTEM.md");
+        var content = ReadTextIfSafe(path);
+        return content is null ? null : new InstructionFile("pi-system", path, content);
+    }
+
+    private static IReadOnlyList<InstructionFile> LoadAppendedSystemPrompts(WorkspaceContext workspace)
+    {
+        var path = Path.Combine(workspace.RootPath, ".pi", "APPEND_SYSTEM.md");
+        var content = ReadTextIfSafe(path);
+        return content is null
+            ? Array.Empty<InstructionFile>()
+            : new[] { new InstructionFile("pi-append-system", path, content) };
     }
 
     private static void AddInstruction(List<InstructionFile> files, string scope, string path)
@@ -63,7 +87,7 @@ public sealed class ResourceLoader
 
     private static IEnumerable<ResourceFile> LoadResourceFiles(params string[] roots)
     {
-        foreach (var root in roots.OrderBy(path => path, StringComparer.Ordinal))
+        foreach (var root in roots)
         {
             if (!Directory.Exists(root))
             {

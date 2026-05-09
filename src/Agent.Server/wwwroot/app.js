@@ -300,10 +300,88 @@ function addMessage(role, content) {
   article.className = `message ${role}`;
   article.innerHTML = `
     <div class="message-role">${escapeHtml(role)}</div>
-    <div class="message-body">${escapeHtml(content)}</div>
+    <div class="message-body">${renderMarkdown(content)}</div>
   `;
+  enhanceRenderedMessage(article.querySelector(".message-body"));
   elements.transcript.append(article);
   elements.transcript.scrollTop = elements.transcript.scrollHeight;
+}
+
+function renderMarkdown(content) {
+  const text = String(content ?? "");
+
+  if (typeof window.markdownit !== "function") {
+    return escapeHtml(text).replaceAll("\n", "<br>");
+  }
+
+  try {
+    const renderer = window.markdownit({
+      html: Boolean(window.DOMPurify?.sanitize),
+      breaks: true,
+      linkify: true,
+      typographer: true
+    });
+    const unsafeHtml = renderer.render(text);
+
+    if (typeof window.DOMPurify?.sanitize === "function") {
+      return window.DOMPurify.sanitize(unsafeHtml, {
+        USE_PROFILES: { html: true },
+        ALLOW_DATA_ATTR: false,
+        FORBID_ATTR: ["style", "onerror", "onload", "onclick"]
+      });
+    }
+
+    return unsafeHtml;
+  } catch {
+    return escapeHtml(text).replaceAll("\n", "<br>");
+  }
+}
+
+function enhanceRenderedMessage(root) {
+  if (!root) {
+    return;
+  }
+
+  for (const link of root.querySelectorAll("a[href]")) {
+    const href = link.getAttribute("href") || "";
+    if (!isSafeHref(href)) {
+      link.replaceWith(document.createTextNode(link.textContent || href));
+      continue;
+    }
+
+    link.rel = "noreferrer noopener";
+    link.target = "_blank";
+  }
+
+  for (const table of root.querySelectorAll("table")) {
+    const wrapper = document.createElement("div");
+    wrapper.className = "message-table-scroll";
+    table.replaceWith(wrapper);
+    wrapper.append(table);
+  }
+
+  if (window.hljs?.highlightElement) {
+    for (const code of root.querySelectorAll("pre code")) {
+      window.hljs.highlightElement(code);
+    }
+  }
+}
+
+function isSafeHref(value) {
+  if (!value) {
+    return false;
+  }
+
+  if (value.startsWith("#") || value.startsWith("/") || value.startsWith("./") || value.startsWith("../")) {
+    return true;
+  }
+
+  try {
+    const parsed = new URL(value, window.location.href);
+    return ["http:", "https:", "mailto:"].includes(parsed.protocol);
+  } catch {
+    return false;
+  }
 }
 
 function statusRow(label, value) {

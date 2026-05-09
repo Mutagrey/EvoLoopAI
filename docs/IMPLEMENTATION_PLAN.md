@@ -64,20 +64,20 @@
 
 | Item | Details |
 | --- | --- |
-| Goal | Let the model propose file changes without applying them. |
+| Goal | Let the model create diff-backed file changes according to approval mode. |
 | Files likely created | `Agent.Tools/Patches/PatchProposalService`, `Agent.Core/Approvals/ApprovalRequest`, `Agent.Cli/DiffCommand` |
-| Implementation notes | `propose_patch` validates paths and creates unified diff. Persist pending approval. Do not write files. |
-| Validation checklist | Proposed patch creates approval; `/diff` shows it; target outside workspace is denied; no file changes before approval. |
+| Implementation notes | `Balanced` writes validate paths, generate diffs, apply normal text edits, and audit. `ApprovalFirst` creates pending approvals without writing. |
+| Validation checklist | Balanced write applies with audit; ApprovalFirst proposal creates approval; `/diff` shows it; target outside workspace is denied. |
 | Risks | Patch format ambiguity; diffs that cannot apply cleanly; generated patches too large for review. |
 
 ## Phase 7: Approval Gates
 
 | Item | Details |
 | --- | --- |
-| Goal | Implement explicit approval/rejection and approved patch application. |
+| Goal | Implement explicit approval/rejection, approved patch application, and approved shell execution. |
 | Files likely created | `Agent.Core/Approvals`, `Agent.Storage/ApprovalStore`, `Agent.Tools/Patches/ApprovedPatchApplier`, `Agent.Cli/ApproveRejectCommands` |
-| Implementation notes | Approval ids are single-use. Revalidate baseline and workspace policy before apply. Audit every decision and outcome. |
-| Validation checklist | `/approve <id>` applies patch; `/reject <id>` prevents apply; stale patch fails safely; audit events are written. |
+| Implementation notes | Approval ids are single-use. Revalidate baseline, command policy, and workspace policy before apply/execute. Audit every decision and outcome. |
+| Validation checklist | `/approve <id>` applies patch or executes approved shell; `/reject <id>` prevents apply; stale patch fails safely; audit events are written. |
 | Risks | Applying stale diffs; race conditions; unclear user feedback after failed apply. |
 
 ## Phase 8: AGENTS.md And Skills/Prompts
@@ -86,8 +86,8 @@
 | --- | --- |
 | Goal | Add project instructions and lightweight skills/prompts system. |
 | Files likely created | `Agent.Storage/ResourceLoader`, `Agent.Core/Context/AgentsInstructions`, `SkillManifest`, `PromptTemplate` |
-| Implementation notes | Load global and project AGENTS.md. Include skill metadata in system prompt. `/skill <name>` injects full skill content. |
-| Validation checklist | AGENTS.md order is deterministic; `/skills` lists resources; prompt template expansion works; malformed skill reports warning. |
+| Implementation notes | Load global/project AGENTS.md plus `.pi/SYSTEM.md`, `.pi/APPEND_SYSTEM.md`, `.agent/.pi` skills, and `.agent/.pi` prompts. Include skill metadata in an EvoLoop-native system prompt. `/skill <name>` injects full skill content. |
+| Validation checklist | AGENTS.md order is deterministic; `.pi` system append/override works; `/skills` lists resources; prompt template expansion works; malformed skill reports warning. |
 | Risks | Prompt injection from repo instructions; path escape through skill references; context bloat. |
 
 ## Phase 9: Session Tree
@@ -109,6 +109,16 @@
 | Implementation notes | Bind loopback only. Require per-run token. Expose sessions, chat, events, approvals, status. |
 | Validation checklist | Server refuses non-loopback binding; token required; CLI and server share storage/runtime behavior. |
 | Risks | Accidentally exposing API on LAN; duplicated runtime logic; long-running session lifecycle bugs. |
+
+## Phase 10a: Offline Vendor Bundle
+
+| Item | Details |
+| --- | --- |
+| Goal | Provide offline helper tools and web assets without runtime downloads. |
+| Files likely created | `vendor/manifest.json`, `vendor/THIRD_PARTY_NOTICES.md`, `vendor/tools/<rid>`, `vendor/web` |
+| Implementation notes | Resolve configured tool path first, bundled tool second, PATH third, then built-in fallback. Record source URL, version, license, and SHA256 for each vendored asset. |
+| Validation checklist | Resolver finds bundled tools when present; missing tools fall back cleanly; web UI uses vendored markdown/sanitizer/highlighter with plain text fallback. |
+| Risks | Binary size, stale third-party assets, platform coverage gaps. |
 
 ## Phase 11: Static Web UI
 
@@ -153,8 +163,7 @@
 ## Sequencing Rules
 
 - Do not build web UI before CLI read/propose/approve works.
-- Do not add shell execution until patch approval is stable.
+- Do not add unrestricted shell execution; shell must pass command policy and approval mode checks.
 - Do not add extension/package systems before the MVP is accepted.
 - Do not add dependencies unless a .NET built-in cannot reasonably satisfy the requirement.
 - Keep storage readable and migration-friendly from the start.
-

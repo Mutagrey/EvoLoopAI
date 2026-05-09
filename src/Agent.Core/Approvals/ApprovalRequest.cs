@@ -18,6 +18,12 @@ public sealed class ApprovalRequest
 
     public string? ProposedContent { get; set; }
 
+    public string? Command { get; set; }
+
+    public string? WorkingDirectory { get; set; }
+
+    public int? TimeoutSeconds { get; set; }
+
     public string RiskLevel { get; set; } = "medium";
 
     public DateTimeOffset CreatedAtUtc { get; set; }

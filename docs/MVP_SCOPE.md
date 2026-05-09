@@ -2,15 +2,18 @@
 
 ## MVP Goals
 
-The MVP is a CLI-first local coding agent that can safely inspect a selected workspace, talk to an OpenAI-compatible corporate API, propose file changes, and apply those changes only after explicit approval.
+The MVP is a CLI-first local coding agent that can safely inspect a selected workspace, talk to an OpenAI-compatible corporate API, use approved workspace tools, and apply normal text edits according to the selected approval mode.
 
 Goals:
 
 - Run as a normal user on Windows without admin rights.
 - Use .NET built-ins wherever possible.
 - Require no Node.js, npm, Python, Docker, or global dependency installs.
+- Support offline-vendored helper tools and web assets with built-in fallbacks.
 - Store config, sessions, approvals, and audit data locally as JSON/JSONL.
 - Restrict all file tools to a selected workspace root.
+- Default to `Balanced` approval mode: read/search/list and normal workspace text edits run immediately with diff audit; shell/git/destructive/network-sensitive operations require approval.
+- Keep `ApprovalFirst`, `ReadOnly`, and `DangerFullAccess` modes available for stricter review or fully trusted local work.
 - Redact secrets before sending context to the model.
 - Support a minimal session tree so branches are possible without redesign.
 - Produce a self-contained Windows `.exe` in a later phase.
@@ -25,8 +28,8 @@ These are intentionally postponed:
 - TypeScript-style extension loading
 - MCP integration
 - sub-agents
-- automatic background shell execution
-- direct model-initiated writes
+- automatic background shell execution outside explicit `DangerFullAccess`
+- writes outside the selected workspace root
 - cloud-only storage
 - provider marketplace
 - OAuth subscription providers
@@ -43,9 +46,9 @@ Top-level commands:
 
 | Command | Purpose |
 | --- | --- |
-| `agent chat --workspace <path>` | Start interactive chat in a workspace |
-| `agent chat --workspace <path> --session <id>` | Resume a session |
-| `agent configure` | Create/update user config |
+| `agent chat --workspace <path> [--approval <mode>] [--mode <mode>]` | Start interactive chat in a workspace |
+| `agent chat --workspace <path> --resume <id>` | Resume a session |
+| `agent configure` | Create/update user config, including model and default modes |
 | `agent status --workspace <path>` | Show workspace, config, model, and pending approvals |
 | `agent sessions --workspace <path>` | List sessions for the workspace |
 | `agent version` | Print version |
@@ -96,14 +99,22 @@ Interactive slash commands:
 4. Tool returns bounded output with truncation notices.
 5. Tool result is appended to the session.
 
-### Propose Patch
+### Balanced File Edit
+
+1. Model calls `write_file` or `apply_patch` with a workspace-contained text file target.
+2. Tool resolves the target through workspace policy.
+3. Tool creates a unified diff and an audit/approval record.
+4. Tool applies the edit immediately if the request is a normal text edit.
+5. Session and audit log record the operation.
+
+### ApprovalFirst Patch
 
 1. Model calls `propose_patch`.
 2. Patch service validates target paths and patch shape.
 3. Patch service generates unified diff.
 4. Approval request is created with status `Pending`.
 5. CLI shows the diff and approval id.
-6. No file is changed.
+6. No file is changed until `/approve <id>`.
 
 ### Approve Patch
 
@@ -134,16 +145,18 @@ Interactive slash commands:
 | `list_files` | Yes | No | List files under workspace with limits |
 | `read_file` | Yes | No | Read bounded line ranges from text files |
 | `search_files` | Yes | No | Search text files under workspace |
-| `propose_patch` | Yes | Creates approval | Propose a file change and produce diff |
-| `propose_shell_command` | Yes | Creates approval | Record command proposal; execution can be disabled |
+| `write_file` | Yes | Mode-dependent | Create/replace a normal workspace text file |
+| `apply_patch` | Yes | Mode-dependent | Apply a full-content text replacement |
+| `propose_patch` | CLI/internal | Creates approval | Propose a file change and produce diff |
+| `propose_shell_command` | Yes | Creates approval except in `DangerFullAccess` | Record or execute a command subject to command policy |
 | `apply_approved_patch` | No | Requires approved request | Internal user-triggered patch application |
 
 MVP shell policy:
 
 - The model can propose commands.
-- The CLI records command proposals.
-- Actual shell execution may be completely disabled in MVP.
-- If implemented, execution must require `/approve <id>`.
+- `Balanced` and `ApprovalFirst` record command proposals as pending approvals.
+- `DangerFullAccess` executes supported shell commands after command policy checks, inside the workspace, with timeout and output limits.
+- Dangerous command patterns remain denied even in `DangerFullAccess`.
 
 ## Minimal Storage Format
 
@@ -192,6 +205,9 @@ Minimal session entry fields:
 | `storageRoot` | No | Override storage root |
 | `redaction.enabled` | No | Defaults to true |
 | `tools.shell.enabled` | No | Defaults to false |
+| `defaultExecutionMode` | No | Defaults to `Run` |
+| `defaultApprovalMode` | No | Defaults to `Balanced` |
+| `toolPaths` | No | Optional configured paths for helper tools such as `rg` and `fd` |
 
 Minimal provider fields:
 
@@ -216,7 +232,8 @@ Approval statuses:
 
 Rules:
 
-- Each proposed write creates an approval request.
+- `Balanced` writes create a diff/audit record and apply immediately.
+- `ApprovalFirst` writes create a pending approval request.
 - The request stores operation type, target paths, diff, risk level, created timestamp, and session id.
 - Approval must be explicit through `/approve <id>`.
 - Rejection must be explicit through `/reject <id>`.
@@ -268,7 +285,9 @@ The MVP is accepted when:
 - `agent chat --workspace <path>` starts an interactive session.
 - The agent can call read-only tools within the workspace.
 - Attempts to read outside the workspace are denied and audited.
-- The model can propose a patch but cannot directly write files.
+- The model can call workspace tools; write behavior is controlled by approval mode.
+- `Balanced` applies normal workspace text edits with diff audit.
+- `ApprovalFirst` creates pending patch approvals.
 - `/diff` displays pending patch diffs.
 - `/approve <id>` applies an approved patch.
 - `/reject <id>` rejects a patch without modifying files.
@@ -279,4 +298,3 @@ The MVP is accepted when:
 - Model calls go through an OpenAI-compatible corporate endpoint.
 - Secrets are redacted before model context is sent.
 - No Node.js, npm, Python, Docker, admin rights, or internet access are required for normal operation after build dependencies are available.
-

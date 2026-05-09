@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "policy": "Runtime never downloads dependencies. Configured paths win, then bundled tools, then PATH, then built-in fallback.",
+  "tools": [
+    {
+      "name": "rg",
+      "version": "15.1.0",
+      "runtimeId": "win-x64",
+      "path": "tools/win-x64/rg.exe",
+      "sha256": "decdd4992f3f1b9a5ef9898f1b40ab16886d579d6516b4efd3d5eaa19364e408",
+      "source": "https://github.com/BurntSushi/ripgrep/releases/download/15.1.0/ripgrep-15.1.0-x86_64-pc-windows-msvc.zip",
+      "license": "MIT OR Unlicense"
+    },
+    {
+      "name": "fd",
+      "version": "10.3.0",
+      "runtimeId": "win-x64",
+      "path": "tools/win-x64/fd.exe",
+      "sha256": "fd3d4853da7a319a604e1cb03ede88cbf584edd12b89a0991871fb4d9cd3ba5b",
+      "source": "https://github.com/sharkdp/fd/releases/download/v10.3.0/fd-v10.3.0-x86_64-pc-windows-msvc.zip",
+      "license": "Apache-2.0 OR MIT"
+    }
+  ],
+  "web": [
+    {
+      "name": "markdown-it",
+      "version": "14.1.1",
+      "path": "web/markdown-it/markdown-it.min.js",
+      "sha256": "c833317a56b17b17cc1910f3b7004447573487cd1fed4c1bcef90afbcbf5c234",
+      "source": "WebChatUI/vendor/markdown-it/markdown-it.min.js",
+      "license": "MIT"
+    },
+    {
+      "name": "dompurify",
+      "version": "3.4.1",
+      "path": "web/dompurify/purify.min.js",
+      "sha256": "c3d1c163c700071ad546390cb92a36c31cd6aceaad1bf77c4ef6eb9d845f1976",
+      "source": "WebChatUI/vendor/dompurify/purify.min.js",
+      "license": "MPL-2.0 OR Apache-2.0"
+    },
+    {
+      "name": "highlight.js",
+      "version": "11.11.1",
+      "path": "web/highlightjs/highlight.min.js",
+      "sha256": "c4a399dd6f488bc97a3546e3476747b3e714c99c57b9473154c6fb8d259b9381",
+      "source": "WebChatUI/vendor/highlightjs/highlight.min.js",
+      "license": "BSD-3-Clause"
+    },
+    {
+      "name": "highlight.js github-dark theme",
+      "version": "11.11.1",
+      "path": "web/highlightjs/styles/github-dark.min.css",
+      "sha256": "9f208d022102b1d0c7aebfecd8e42ca7997d5de636649d2b31ea63093d809019",
+      "source": "WebChatUI/vendor/highlightjs/styles/github-dark.min.css",
+      "license": "BSD-3-Clause"
+    }
+  ]
+}

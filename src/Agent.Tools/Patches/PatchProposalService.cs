@@ -60,7 +60,7 @@ public sealed class PatchProposalService
         return new PatchProposalResult(true, approval, null);
     }
 
-    internal static string Sha256(string content)
+    public static string Sha256(string content)
     {
         var bytes = Encoding.UTF8.GetBytes(content);
         var hash = SHA256.HashData(bytes);
@@ -68,7 +68,7 @@ public sealed class PatchProposalService
     }
 }
 
-internal static class UnifiedDiff
+public static class UnifiedDiff
 {
     public static string Create(string relativePath, string oldContent, string newContent)
     {

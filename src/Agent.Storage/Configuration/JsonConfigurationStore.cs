@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Agent.Core.Configuration;
 
 namespace Agent.Storage.Configuration;
@@ -8,7 +9,8 @@ public sealed class JsonConfigurationStore
     private static readonly JsonSerializerOptions SerializerOptions = new()
     {
         PropertyNameCaseInsensitive = true,
-        WriteIndented = true
+        WriteIndented = true,
+        Converters = { new JsonStringEnumConverter() }
     };
 
     public ConfigurationLoadResult Load(AppDataPaths paths)

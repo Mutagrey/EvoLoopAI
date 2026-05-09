@@ -283,7 +283,47 @@ textarea:focus {
   font-size: 14px;
   line-height: 1.5;
   overflow-wrap: anywhere;
-  white-space: pre-wrap;
+}
+
+.message-body p,
+.message-body ul,
+.message-body ol,
+.message-body pre,
+.message-body table {
+  margin: 0 0 10px;
+}
+
+.message-body :last-child {
+  margin-bottom: 0;
+}
+
+.message-body pre {
+  background: var(--code-bg);
+  border-radius: 7px;
+  color: var(--code-text);
+  overflow: auto;
+  padding: 10px;
+}
+
+.message-body code {
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-size: 12px;
+}
+
+.message-table-scroll {
+  overflow: auto;
+}
+
+.message-body table {
+  border-collapse: collapse;
+  min-width: 100%;
+}
+
+.message-body th,
+.message-body td {
+  border: 1px solid var(--line);
+  padding: 6px 8px;
+  text-align: left;
 }
 
 .composer {

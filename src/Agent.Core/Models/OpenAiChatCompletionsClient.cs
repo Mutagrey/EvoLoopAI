@@ -36,17 +36,7 @@ public sealed class OpenAiChatCompletionsClient : IModelClient
         }
 
         var endpoint = BuildChatCompletionsEndpoint(_configuration.ApiBaseUrl!);
-        var payload = new
-        {
-            model = request.Model,
-            messages = request.Messages.Select(message => new
-            {
-                role = message.Role,
-                content = message.Content
-            }),
-            temperature = request.Temperature,
-            stream = true
-        };
+        var payload = BuildPayload(request);
 
         using var httpRequest = new HttpRequestMessage(HttpMethod.Post, endpoint);
         httpRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
@@ -218,6 +208,81 @@ public sealed class OpenAiChatCompletionsClient : IModelClient
 
             yield return new ModelToolCallDelta(index, id, name, argumentsDelta);
         }
+    }
+
+    private static Dictionary<string, object?> BuildPayload(ChatCompletionRequest request)
+    {
+        var payload = new Dictionary<string, object?>
+        {
+            ["model"] = request.Model,
+            ["messages"] = request.Messages.Select(ToWireMessage).ToArray(),
+            ["temperature"] = request.Temperature,
+            ["stream"] = true
+        };
+
+        if (request.Tools is { Count: > 0 })
+        {
+            payload["tools"] = request.Tools.Select(ToWireTool).ToArray();
+            payload["tool_choice"] = "auto";
+        }
+
+        return payload;
+    }
+
+    private static Dictionary<string, object?> ToWireMessage(ChatMessage message)
+    {
+        var wire = new Dictionary<string, object?>
+        {
+            ["role"] = message.Role,
+            ["content"] = message.Content
+        };
+
+        if (!string.IsNullOrWhiteSpace(message.ToolCallId))
+        {
+            wire["tool_call_id"] = message.ToolCallId;
+        }
+
+        if (message.ToolCalls is { Count: > 0 })
+        {
+            wire["tool_calls"] = message.ToolCalls.Select(call => new Dictionary<string, object?>
+            {
+                ["id"] = call.Id,
+                ["type"] = "function",
+                ["function"] = new Dictionary<string, object?>
+                {
+                    ["name"] = call.Name,
+                    ["arguments"] = call.ArgumentsJson
+                }
+            }).ToArray();
+        }
+
+        return wire;
+    }
+
+    private static Dictionary<string, object?> ToWireTool(ChatToolDefinition tool)
+    {
+        return new Dictionary<string, object?>
+        {
+            ["type"] = "function",
+            ["function"] = new Dictionary<string, object?>
+            {
+                ["name"] = tool.Name,
+                ["description"] = tool.Description,
+                ["parameters"] = new Dictionary<string, object?>
+                {
+                    ["type"] = "object",
+                    ["properties"] = tool.Parameters.ToDictionary(
+                        pair => pair.Key,
+                        pair => new Dictionary<string, object?>
+                        {
+                            ["type"] = pair.Value.Type,
+                            ["description"] = pair.Value.Description
+                        },
+                        StringComparer.Ordinal),
+                    ["required"] = tool.RequiredParameters
+                }
+            }
+        };
     }
 
     private static string RedactForError(string body)

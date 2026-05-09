@@ -7,6 +7,7 @@ using Agent.Core.Models;
 using Agent.Core.Runtime;
 using Agent.Core.Server;
 using Agent.Core.Sessions;
+using Agent.Core.Tools;
 using Agent.Core.Workspaces;
 using Agent.Storage;
 using Agent.Storage.Approvals;
@@ -14,7 +15,9 @@ using Agent.Storage.Audit;
 using Agent.Storage.Configuration;
 using Agent.Storage.Resources;
 using Agent.Storage.Sessions;
+using Agent.Tools;
 using Agent.Tools.Approvals;
+using Microsoft.Extensions.FileProviders;
 
 return await AgentServerProgram.RunAsync(args);
 
@@ -62,9 +65,20 @@ public static class AgentServerProgram
         var approvalStore = new ApprovalStore(paths);
         var auditLog = new AuditLog(paths);
         var sessionStore = new JsonlSessionStore(paths);
+        var executionMode = configurationResult.Configuration.DefaultExecutionMode;
+        var approvalMode = configurationResult.Configuration.DefaultApprovalMode;
 
         app.UseDefaultFiles();
         app.UseStaticFiles();
+        var vendorRoot = FindVendorRoot();
+        if (vendorRoot is not null)
+        {
+            app.UseStaticFiles(new StaticFileOptions
+            {
+                FileProvider = new PhysicalFileProvider(vendorRoot),
+                RequestPath = "/vendor"
+            });
+        }
 
         app.Use(async (context, next) =>
         {
@@ -96,6 +110,8 @@ public static class AgentServerProgram
                 configWarning = configurationResult.Warning,
                 configSchema = configurationResult.Configuration.SchemaVersion,
                 model = DisplayValue(configurationResult.Configuration.DefaultModel),
+                executionMode,
+                approvalMode,
                 pendingApprovalCount = pending.Count
             });
         });
@@ -163,14 +179,30 @@ public static class AgentServerProgram
             }
 
             var resourceContext = new ResourceLoader().Load(paths, workspace);
-            var history = BuildHistory(sessionStore, resourceContext, session.Id, request.BranchEntryId);
+            var toolExecutor = CreateToolExecutor(
+                paths,
+                configurationResult.Configuration,
+                workspace,
+                executionMode,
+                approvalMode,
+                session.Id);
+            var history = BuildHistory(
+                sessionStore,
+                resourceContext,
+                session.Id,
+                request.BranchEntryId,
+                executionMode,
+                approvalMode,
+                toolExecutor.GetToolDefinitions(),
+                workspace.RootPath);
             var activeParentEntryId = request.BranchEntryId ?? new SessionTree(sessionStore.ReadEntries(session.Id)).FindLatestLeaf();
             var userEntryId = AppendEntry(sessionStore, session.Id, activeParentEntryId, "user", request.Message);
             AppendMessageEvent(sessionStore, session.Id, "user", request.Message);
 
             var runtime = new AgentRuntime(
                 new OpenAiChatCompletionsClient(new HttpClient(), configurationResult.Configuration),
-                configurationResult.Configuration.DefaultModel);
+                configurationResult.Configuration.DefaultModel,
+                toolExecutor);
 
             var assistantText = "";
 
@@ -189,6 +221,25 @@ public static class AgentServerProgram
                             toolCall.Id,
                             toolCall.Name,
                             toolCall.ArgumentsDelta
+                        });
+                        break;
+
+                    case AgentToolCallStarted started:
+                        AppendRuntimeEvent(sessionStore, session.Id, "tool_call_started", new
+                        {
+                            started.Id,
+                            started.Name,
+                            started.ArgumentsJson
+                        });
+                        break;
+
+                    case AgentToolCallCompleted completedTool:
+                        AppendRuntimeEvent(sessionStore, session.Id, "tool_result", new
+                        {
+                            completedTool.Id,
+                            completedTool.Name,
+                            completedTool.Success,
+                            completedTool.Content
                         });
                         break;
 
@@ -300,10 +351,18 @@ public static class AgentServerProgram
         JsonlSessionStore sessionStore,
         AgentContextBundle resourceContext,
         string sessionId,
-        string? branchEntryId)
+        string? branchEntryId,
+        ExecutionMode executionMode,
+        ApprovalMode approvalMode,
+        IReadOnlyList<AgentToolDefinition> toolDefinitions,
+        string workspaceRoot)
     {
         var history = new List<ChatMessage>();
-        var systemPrompt = resourceContext.BuildSystemPrompt();
+        var systemPrompt = resourceContext.BuildSystemPrompt(
+            executionMode,
+            approvalMode,
+            toolDefinitions,
+            workspaceRoot);
 
         if (!string.IsNullOrWhiteSpace(systemPrompt))
         {
@@ -315,6 +374,24 @@ public static class AgentServerProgram
         var leaf = branchEntryId ?? tree.FindLatestLeaf();
         history.AddRange(tree.ToMessages(leaf));
         return history;
+    }
+
+    private static WorkspaceToolExecutor CreateToolExecutor(
+        AppDataPaths paths,
+        AgentConfiguration configuration,
+        WorkspaceContext workspace,
+        ExecutionMode executionMode,
+        ApprovalMode approvalMode,
+        string? sessionId)
+    {
+        return new WorkspaceToolExecutor(
+            workspace,
+            configuration,
+            new ApprovalStore(paths),
+            new AuditLog(paths),
+            executionMode,
+            approvalMode,
+            sessionId);
     }
 
     private static void AppendMessageEvent(
@@ -399,6 +476,27 @@ public static class AgentServerProgram
             if (string.Equals(args[i], name, StringComparison.OrdinalIgnoreCase))
             {
                 return args[i + 1];
+            }
+        }
+
+        return null;
+    }
+
+    private static string? FindVendorRoot()
+    {
+        foreach (var start in new[] { Directory.GetCurrentDirectory(), AppContext.BaseDirectory })
+        {
+            var directory = new DirectoryInfo(start);
+
+            while (directory is not null)
+            {
+                var candidate = Path.Combine(directory.FullName, "vendor");
+                if (Directory.Exists(candidate))
+                {
+                    return candidate;
+                }
+
+                directory = directory.Parent;
             }
         }
 

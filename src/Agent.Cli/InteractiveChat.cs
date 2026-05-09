@@ -4,11 +4,13 @@ using Agent.Core.Context;
 using Agent.Core.Models;
 using Agent.Core.Runtime;
 using Agent.Core.Sessions;
+using Agent.Core.Tools;
 using Agent.Core.Workspaces;
 using Agent.Storage.Approvals;
 using Agent.Storage.Audit;
 using Agent.Storage.Resources;
 using Agent.Storage.Sessions;
+using Agent.Tools;
 
 namespace Agent.Cli;
 
@@ -31,6 +33,8 @@ public sealed class InteractiveChat
         WorkspaceContext workspace,
         string? resumeSessionId,
         string? branchEntryId,
+        ExecutionMode executionMode,
+        ApprovalMode approvalMode,
         CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(configuration.DefaultModel))
@@ -43,7 +47,19 @@ public sealed class InteractiveChat
         var sessionStore = new JsonlSessionStore(paths);
         var context = new ResourceLoader().Load(paths, workspace);
         var history = new List<ChatMessage>();
-        var systemPrompt = context.BuildSystemPrompt();
+        var toolDefinitions = CreateToolExecutor(
+                paths,
+                configuration,
+                workspace,
+                executionMode,
+                approvalMode,
+                sessionId: null)
+            .GetToolDefinitions();
+        var systemPrompt = context.BuildSystemPrompt(
+            executionMode,
+            approvalMode,
+            toolDefinitions,
+            workspace.RootPath);
 
         if (!string.IsNullOrWhiteSpace(systemPrompt))
         {
@@ -58,13 +74,10 @@ public sealed class InteractiveChat
 
         var state = new ChatState(sessionId, RestoreBranch(sessionStore, sessionId, branchEntryId, history, _error));
 
-        var runtime = new AgentRuntime(
-            new OpenAiChatCompletionsClient(new HttpClient(), configuration),
-            configuration.DefaultModel);
-
         _output.WriteLine("Local Coding Agent chat");
         _output.WriteLine($"Session: {state.SessionId}");
         _output.WriteLine($"Workspace: {workspace.RootPath}");
+        _output.WriteLine($"Mode: {executionMode}; approval: {approvalMode}");
         _output.WriteLine("Commands: /help, /status, /skills, /skill <name>, /prompts, /diff, /quit");
 
         while (true)
@@ -84,7 +97,7 @@ public sealed class InteractiveChat
 
             if (line.StartsWith("/", StringComparison.Ordinal))
             {
-                if (HandleCommand(line, state, workspace, configuration, history, context, paths, _output, _error))
+                if (HandleCommand(line, state, workspace, configuration, history, context, paths, executionMode, approvalMode, _output, _error))
                 {
                     continue;
                 }
@@ -103,6 +116,16 @@ public sealed class InteractiveChat
             var userEntryId = AppendEntry(sessionStore, state.SessionId, state.ActiveParentEntryId, "user", line);
 
             var assistantText = "";
+            var runtime = new AgentRuntime(
+                new OpenAiChatCompletionsClient(new HttpClient(), configuration),
+                configuration.DefaultModel,
+                CreateToolExecutor(
+                    paths,
+                    configuration,
+                    workspace,
+                    executionMode,
+                    approvalMode,
+                    state.SessionId));
 
             await foreach (var runtimeEvent in runtime.RunTurnAsync(history, line, cancellationToken))
             {
@@ -115,7 +138,23 @@ public sealed class InteractiveChat
 
                     case AgentToolCallObserved toolCall:
                         _output.WriteLine();
-                        _output.WriteLine($"[tool call observed but tools are not implemented: {toolCall.Name ?? "unknown"}]");
+                        _output.WriteLine($"[tool call: {toolCall.Name ?? "unknown"}]");
+                        break;
+
+                    case AgentToolCallStarted started:
+                        _output.WriteLine();
+                        _output.WriteLine($"[running tool: {started.Name}]");
+                        break;
+
+                    case AgentToolCallCompleted completedTool:
+                        _output.WriteLine($"[tool result: {completedTool.Name}, success={completedTool.Success}]");
+                        AppendRuntimeEvent(sessionStore, state.SessionId, "tool_result", new
+                        {
+                            completedTool.Id,
+                            completedTool.Name,
+                            completedTool.Success,
+                            completedTool.Content
+                        });
                         break;
 
                     case AgentTurnCompleted completed:
@@ -130,7 +169,7 @@ public sealed class InteractiveChat
                     case AgentRuntimeError runtimeError:
                         _output.WriteLine();
                         _error.WriteLine($"Model error: {runtimeError.Message}");
-                        AppendErrorEvent(sessionStore, sessionId, runtimeError.Message, runtimeError.StatusCode);
+                        AppendErrorEvent(sessionStore, state.SessionId, runtimeError.Message, runtimeError.StatusCode);
                         break;
                 }
             }
@@ -202,6 +241,8 @@ public sealed class InteractiveChat
         List<ChatMessage> history,
         AgentContextBundle context,
         AppDataPaths paths,
+        ExecutionMode executionMode,
+        ApprovalMode approvalMode,
         TextWriter output,
         TextWriter error)
     {
@@ -232,6 +273,8 @@ public sealed class InteractiveChat
                 output.WriteLine($"Session: {state.SessionId}");
                 output.WriteLine($"Workspace: {workspace.RootPath}");
                 output.WriteLine($"Model: {configuration.DefaultModel}");
+                output.WriteLine($"Mode: {executionMode}");
+                output.WriteLine($"Approval: {approvalMode}");
                 output.WriteLine($"Messages in memory: {history.Count}");
                 output.WriteLine($"Instruction files: {context.Instructions.Files.Count}");
                 output.WriteLine($"Skills: {context.Skills.Count}");
@@ -244,9 +287,9 @@ public sealed class InteractiveChat
 
             case "/new":
                 history.Clear();
-                AddSystemPrompt(history, context);
                 state.SessionId = NewSessionId();
                 state.ActiveParentEntryId = null;
+                AddSystemPrompt(history, context, paths, configuration, workspace, executionMode, approvalMode, state.SessionId);
                 sessionStore.AppendSession(new SessionRecord(
                     Id: state.SessionId,
                     ParentSessionId: null,
@@ -271,7 +314,7 @@ public sealed class InteractiveChat
                 }
 
                 history.Clear();
-                AddSystemPrompt(history, context);
+                AddSystemPrompt(history, context, paths, configuration, workspace, executionMode, approvalMode, resumed.Id);
                 var resumedEntries = sessionStore.ReadEntries(resumed.Id);
                 var resumedTree = new SessionTree(resumedEntries);
                 state.SessionId = resumed.Id;
@@ -296,7 +339,7 @@ public sealed class InteractiveChat
                 }
 
                 history.Clear();
-                AddSystemPrompt(history, context);
+                AddSystemPrompt(history, context, paths, configuration, workspace, executionMode, approvalMode, state.SessionId);
                 history.AddRange(branch.Select(entry => new ChatMessage(entry.Role, entry.Content)));
                 state.ActiveParentEntryId = parts[1];
                 output.WriteLine($"Branched context at entry: {parts[1]}");
@@ -368,14 +411,48 @@ public sealed class InteractiveChat
         }
     }
 
-    private static void AddSystemPrompt(List<ChatMessage> history, AgentContextBundle context)
+    private static void AddSystemPrompt(
+        List<ChatMessage> history,
+        AgentContextBundle context,
+        AppDataPaths paths,
+        AgentConfiguration configuration,
+        WorkspaceContext workspace,
+        ExecutionMode executionMode,
+        ApprovalMode approvalMode,
+        string? sessionId)
     {
-        var systemPrompt = context.BuildSystemPrompt();
+        var toolDefinitions = CreateToolExecutor(
+                paths,
+                configuration,
+                workspace,
+                executionMode,
+                approvalMode,
+                sessionId)
+            .GetToolDefinitions();
+        var systemPrompt = context.BuildSystemPrompt(executionMode, approvalMode, toolDefinitions, workspace.RootPath);
 
         if (!string.IsNullOrWhiteSpace(systemPrompt))
         {
             history.Add(new ChatMessage("system", systemPrompt));
         }
+    }
+
+    private static WorkspaceToolExecutor CreateToolExecutor(
+        AppDataPaths paths,
+        AgentConfiguration configuration,
+        WorkspaceContext workspace,
+        ExecutionMode executionMode,
+        ApprovalMode approvalMode,
+        string? sessionId)
+    {
+        return new WorkspaceToolExecutor(
+            workspace,
+            configuration,
+            new ApprovalStore(paths),
+            new AuditLog(paths),
+            executionMode,
+            approvalMode,
+            sessionId);
     }
 
     private static void WriteSessions(JsonlSessionStore sessionStore, WorkspaceContext workspace, TextWriter output)
@@ -523,6 +600,20 @@ public sealed class InteractiveChat
             TimestampUtc: DateTimeOffset.UtcNow,
             Kind: "model_error",
             PayloadJson: payload));
+    }
+
+    private static void AppendRuntimeEvent(
+        JsonlSessionStore sessionStore,
+        string sessionId,
+        string kind,
+        object payload)
+    {
+        sessionStore.AppendEvent(new SessionEventRecord(
+            Id: Guid.NewGuid().ToString("N"),
+            SessionId: sessionId,
+            TimestampUtc: DateTimeOffset.UtcNow,
+            Kind: kind,
+            PayloadJson: JsonSerializer.Serialize(payload)));
     }
 
     private sealed class ChatState

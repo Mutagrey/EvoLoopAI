@@ -1,5 +1,6 @@
 using Agent.Cli;
 using Agent.Core.Configuration;
+using Agent.Core.Tools;
 using Agent.Core.Workspaces;
 using Agent.Storage;
 using Agent.Storage.Approvals;
@@ -85,6 +86,14 @@ internal static class CliProgram
         var workspacePath = ReadOption(args, "--workspace") ?? ReadOption(args, "-w");
         var resumeSessionId = ReadOption(args, "--resume");
         var branchEntryId = ReadOption(args, "--branch");
+        var executionMode = ReadExecutionMode(args, configurationResult.Configuration.DefaultExecutionMode, error);
+        var approvalMode = ReadApprovalMode(args, configurationResult.Configuration.DefaultApprovalMode, error);
+
+        if (executionMode is null || approvalMode is null)
+        {
+            return 2;
+        }
+
         var workspace = WorkspaceSelector.Select(workspacePath);
 
         if (!workspace.Exists)
@@ -101,6 +110,8 @@ internal static class CliProgram
             workspace,
             resumeSessionId,
             branchEntryId,
+            executionMode.Value,
+            approvalMode.Value,
             CancellationToken.None);
     }
 
@@ -121,6 +132,14 @@ internal static class CliProgram
         }
 
         var branchEntryId = ReadOption(args, "--branch");
+        var executionMode = ReadExecutionMode(args, configurationResult.Configuration.DefaultExecutionMode, error);
+        var approvalMode = ReadApprovalMode(args, configurationResult.Configuration.DefaultApprovalMode, error);
+
+        if (executionMode is null || approvalMode is null)
+        {
+            return 2;
+        }
+
         var session = new JsonlSessionStore(paths).ReadSession(sessionId);
 
         if (session is null)
@@ -137,6 +156,8 @@ internal static class CliProgram
             workspace,
             sessionId,
             branchEntryId,
+            executionMode.Value,
+            approvalMode.Value,
             CancellationToken.None);
     }
 
@@ -180,6 +201,13 @@ internal static class CliProgram
         var apiBaseUrl = ReadOption(args, "--api-base-url");
         var apiKeyEnv = ReadOption(args, "--api-key-env");
         var model = ReadOption(args, "--model");
+        var executionMode = ReadExecutionMode(args, configurationResult.Configuration.DefaultExecutionMode, error);
+        var approvalMode = ReadApprovalMode(args, configurationResult.Configuration.DefaultApprovalMode, error);
+
+        if (executionMode is null || approvalMode is null)
+        {
+            return 2;
+        }
 
         if (args.Any(arg => string.Equals(arg, "--init", StringComparison.OrdinalIgnoreCase)))
         {
@@ -189,7 +217,8 @@ internal static class CliProgram
             return 0;
         }
 
-        if (apiBaseUrl is not null || apiKeyEnv is not null || model is not null)
+        if (apiBaseUrl is not null || apiKeyEnv is not null || model is not null
+            || ReadOption(args, "--mode") is not null || ReadOption(args, "--approval") is not null)
         {
             if (apiBaseUrl is not null && !Uri.TryCreate(apiBaseUrl, UriKind.Absolute, out _))
             {
@@ -201,6 +230,8 @@ internal static class CliProgram
             configuration.ApiBaseUrl = apiBaseUrl ?? configuration.ApiBaseUrl;
             configuration.ApiKeyEnvironmentVariable = apiKeyEnv ?? configuration.ApiKeyEnvironmentVariable;
             configuration.DefaultModel = model ?? configuration.DefaultModel;
+            configuration.DefaultExecutionMode = executionMode.Value;
+            configuration.DefaultApprovalMode = approvalMode.Value;
 
             configurationStore.Save(paths, configuration);
             output.WriteLine("Configuration updated.");
@@ -221,6 +252,7 @@ internal static class CliProgram
 
         output.WriteLine("Run `agent configure --init` to create the default local config file.");
         output.WriteLine("Run `agent configure --api-base-url <url> --api-key-env <name> --model <model>` to configure model access.");
+        output.WriteLine("Run `agent configure --approval balanced|approval-first|read-only|danger-full-access --mode run|plan|review` to set defaults.");
         return 0;
     }
 
@@ -312,6 +344,8 @@ internal static class CliProgram
         output.WriteLine($"API base URL: {DisplayValue(configuration.ApiBaseUrl)}");
         output.WriteLine($"API key env var: {DisplayValue(configuration.ApiKeyEnvironmentVariable)}");
         output.WriteLine($"Default model: {DisplayValue(configuration.DefaultModel)}");
+        output.WriteLine($"Default mode: {configuration.DefaultExecutionMode}");
+        output.WriteLine($"Default approval: {configuration.DefaultApprovalMode}");
     }
 
     private static string DisplayValue(string? value)
@@ -381,7 +415,7 @@ internal static class CliProgram
         output.WriteLine("  agent status");
         output.WriteLine("  agent configure [--init]");
         output.WriteLine("  agent configure --api-base-url <url> --api-key-env <name> --model <model>");
-        output.WriteLine("  agent chat --workspace <path> [--resume <sessionId>] [--branch <entryId>]");
+        output.WriteLine("  agent chat --workspace <path> [--resume <sessionId>] [--branch <entryId>] [--approval balanced|approval-first|read-only|danger-full-access] [--mode run|plan|review]");
         output.WriteLine("  agent sessions --workspace <path>");
         output.WriteLine("  agent resume <sessionId> [--branch <entryId>]");
         output.WriteLine("  agent propose-patch --workspace <path> --path <file> --content <text>");
@@ -390,5 +424,60 @@ internal static class CliProgram
         output.WriteLine("  agent reject <id> --workspace <path>");
         output.WriteLine();
         output.WriteLine("Phase 9 includes branchable session tree storage and resume commands.");
+    }
+
+    private static ExecutionMode? ReadExecutionMode(string[] args, ExecutionMode fallback, TextWriter error)
+    {
+        var value = ReadOption(args, "--mode");
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return fallback;
+        }
+
+        return Normalize(value) switch
+        {
+            "run" => ExecutionMode.Run,
+            "plan" => ExecutionMode.Plan,
+            "review" => ExecutionMode.Review,
+            _ => InvalidExecutionMode(value, error)
+        };
+    }
+
+    private static ApprovalMode? ReadApprovalMode(string[] args, ApprovalMode fallback, TextWriter error)
+    {
+        var value = ReadOption(args, "--approval");
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return fallback;
+        }
+
+        return Normalize(value) switch
+        {
+            "readonly" => ApprovalMode.ReadOnly,
+            "read-only" => ApprovalMode.ReadOnly,
+            "balanced" => ApprovalMode.Balanced,
+            "approvalfirst" => ApprovalMode.ApprovalFirst,
+            "approval-first" => ApprovalMode.ApprovalFirst,
+            "dangerfullaccess" => ApprovalMode.DangerFullAccess,
+            "danger-full-access" => ApprovalMode.DangerFullAccess,
+            _ => InvalidApprovalMode(value, error)
+        };
+    }
+
+    private static ExecutionMode? InvalidExecutionMode(string value, TextWriter error)
+    {
+        error.WriteLine($"Invalid --mode: {value}");
+        return null;
+    }
+
+    private static ApprovalMode? InvalidApprovalMode(string value, TextWriter error)
+    {
+        error.WriteLine($"Invalid --approval: {value}");
+        return null;
+    }
+
+    private static string Normalize(string value)
+    {
+        return value.Trim().ToLowerInvariant();
     }
 }

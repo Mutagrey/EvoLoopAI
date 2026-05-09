@@ -2,16 +2,26 @@
 
 ## Security Posture
 
-The agent must be strict by default. Model output is untrusted. Tool arguments are untrusted. Workspace files may contain secrets. Skills and AGENTS.md may contain malicious or stale instructions. The security boundary is enforced by code, not prompts.
+The agent must be policy-controlled by default. Model output is untrusted. Tool arguments are untrusted. Workspace files may contain secrets. Skills and AGENTS.md may contain malicious or stale instructions. The security boundary is enforced by code, not prompts.
 
 Core principles:
 
-- No file write without diff preview and explicit approval.
-- No shell execution without explicit approval.
+- No file write without workspace validation and diff audit.
+- `Balanced` mode may apply normal workspace text edits immediately; `ApprovalFirst` requires diff preview and explicit approval before every write.
+- No shell execution without explicit approval except in explicit `DangerFullAccess`, where command policy, workspace cwd, timeouts, and output caps still apply.
 - No file access outside the selected workspace root.
 - No secrets sent to the model when detectable.
 - No LAN-exposed localhost server.
 - All sensitive decisions are audited.
+
+## Approval Modes
+
+| Mode | Behavior |
+| --- | --- |
+| `ReadOnly` | Allows read/search/list only. Denies writes, shell, git, and destructive operations. |
+| `Balanced` | Default. Allows read/search/list and normal workspace text edits with diff audit. Shell/git/destructive/network-sensitive operations create approvals. |
+| `ApprovalFirst` | Requires pending approval for every workspace write, matching strict corporate review workflows. |
+| `DangerFullAccess` | Allows supported tools without per-action approval after workspace and command policy checks. Outside-workspace access remains denied by default. |
 
 ## Threat Model
 
@@ -23,7 +33,7 @@ Primary threats:
 | Path traversal | Tool argument uses `..\..\Users\...` | Canonical path enforcement |
 | Symlink/reparse escape | Workspace link points outside root | Deny or resolve-and-check targets |
 | Secret leakage | `.env` or config sent to model | File denylist and redaction |
-| Unapproved mutation | Model edits files directly | Proposal-only mutation tools |
+| Unreviewed mutation | Model edits files unexpectedly | Workspace policy, approval modes, diff audit |
 | Command execution abuse | Model runs `del`, `curl`, credential dump | Approval and dangerous command policy |
 | Local proxy exposure | Browser or LAN app abuses proxy | Loopback bind, random token, CORS policy |
 | Audit leakage | Logs contain API key or secret | Sanitized structured audit |
@@ -127,9 +137,17 @@ Potential secret file patterns:
 
 ## File Write Restrictions
 
-No model-initiated tool may write files directly.
+Model-initiated write behavior depends on approval mode.
 
-All writes must follow:
+Balanced writes must follow:
+
+1. Model requests a normal text file change.
+2. Tool validates path and file shape.
+3. Tool computes a unified diff.
+4. Tool applies the change inside the workspace.
+5. Diff and outcome are audited.
+
+ApprovalFirst writes must follow:
 
 1. Model proposes patch.
 2. Patch service validates paths and patch shape.
@@ -205,12 +223,12 @@ Rejection properties:
 
 Default MVP policy:
 
-- Shell commands are proposal-only.
+- Shell commands create approval requests in `Balanced` and `ApprovalFirst`.
 - The model can request `propose_shell_command`.
 - The command is saved as an approval request.
-- No process is started automatically.
+- No process is started automatically unless the user approves or `DangerFullAccess` is explicitly active.
 
-If shell execution is enabled later:
+When approved shell execution occurs:
 
 - Require `/approve <id>`.
 - Show command, working directory, environment policy, and risk warning.
@@ -219,6 +237,8 @@ If shell execution is enabled later:
 - Capture stdout/stderr with size limits.
 - Redact output before sending to model.
 - Audit command, exit code, timeout, and sanitized output metadata.
+
+In `DangerFullAccess`, the explicit mode selection replaces per-command approval, but all other command policy checks still apply.
 
 Never allow without strong explicit approval:
 
@@ -393,4 +413,3 @@ Always treat as dangerous:
 - Changing system/user policy
 
 Dangerous operations should be denied in MVP unless the implementation explicitly adds a high-friction approval path later.
-

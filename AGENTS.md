@@ -31,7 +31,7 @@ Guidance for coding agents working in this repository.
 
 - Workspace access must remain constrained to a selected workspace root.
 - No file write workflow should bypass diff preview and approval once write tools exist.
-- No shell execution should occur without explicit approval once shell proposal support exists.
+- No shell execution should occur without explicit approval unless the user explicitly selected `DangerFullAccess`; command policy, workspace cwd, timeouts, output caps, and audit still apply.
 - Do not store secrets in source files, docs, sample config, sessions, audit logs, or test fixtures.
 - Redaction and auditability are architectural requirements, not optional polish.
 

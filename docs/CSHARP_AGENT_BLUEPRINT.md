@@ -11,9 +11,10 @@ Primary goals:
 - OpenAI-compatible corporate API support
 - Local JSON storage first
 - Workspace-safe tools
-- Diff-and-approval write workflow
+- Diff-backed write workflow with `Balanced`, `ApprovalFirst`, `ReadOnly`, and `DangerFullAccess` modes
 - Secret redaction before model calls
 - No Node.js, npm, Python, Docker, or admin rights
+- Optional vendored offline helper tools and browser libraries with built-in fallbacks
 - Self-contained Windows `.exe`
 
 ## Proposed Solution Structure
@@ -67,6 +68,8 @@ Keep models simple and serializable with `System.Text.Json`.
 | `ToolDefinition` | Tool name, description, parameter schema, required approval policy |
 | `ToolExecutionResult` | Tool output, structured details, error flag |
 | `ApprovalRequest` | Proposed operation, diff/command, risk level, status |
+| `ApprovalMode` | Runtime permission posture: `ReadOnly`, `Balanced`, `ApprovalFirst`, or `DangerFullAccess` |
+| `ExecutionMode` | Turn intent: `Run`, `Plan`, or `Review` |
 | `ApprovalDecision` | Approved/rejected decision, timestamp, actor, reason |
 | `WorkspaceRoot` | Canonical root path and safety settings |
 | `ModelConfig` | Provider name, base URL, model id, headers, compatibility flags |
@@ -104,16 +107,17 @@ Runtime flow:
 5. `IModelClient` streams assistant deltas and tool call deltas.
 6. Runtime emits typed events for UI and storage subscribers.
 7. When tool calls are complete, runtime validates each tool request.
-8. Read-only tools may execute immediately if policy allows.
-9. Write/shell/destructive requests become approval requests and return a tool result explaining the pending approval.
-10. The user approves or rejects from CLI.
-11. Approved patch applications are executed by `Agent.Tools`, audited, and appended as tool results.
+8. Read/search/list tools may execute immediately if policy allows.
+9. In `Balanced`, normal workspace text edits apply immediately after diff generation and audit.
+10. In `ApprovalFirst`, writes become approval requests and return a pending-approval tool result.
+11. Shell/git/destructive/network-sensitive requests become approval requests unless `DangerFullAccess` is explicitly active.
+12. Approved patch or shell applications are executed by `Agent.Tools`, audited, and appended as tool results.
 
 Differences from Pi:
 
 - Tool approval is core behavior, not an extension.
 - File mutation is not performed during the model-initiated tool call.
-- Shell execution is initially proposal-only.
+- Shell execution is proposal-only in `Balanced` and `ApprovalFirst`; explicit `DangerFullAccess` may execute supported shell commands after command policy checks.
 - Redaction is mandatory before every model request.
 
 ## OpenAI-Compatible Client Design
@@ -190,7 +194,7 @@ Startup modes:
 
 | Command | Purpose |
 | --- | --- |
-| `agent chat --workspace <path>` | Start interactive chat in a workspace |
+| `agent chat --workspace <path> [--approval <mode>] [--mode <mode>]` | Start interactive chat in a workspace |
 | `agent chat --session <id>` | Resume a session |
 | `agent status --workspace <path>` | Show config, active session, pending approvals |
 | `agent sessions --workspace <path>` | List sessions for workspace |
@@ -381,4 +385,3 @@ Add later only after MVP is stable:
 - MCP-style bridges if corporate policy allows
 - Rich diff viewer
 - Attachment/image support
-

@@ -8,6 +8,7 @@ using Agent.Core.Models;
 using Agent.Core.Runtime;
 using Agent.Core.Server;
 using Agent.Core.Sessions;
+using Agent.Core.Tools;
 using Agent.Core.Workspaces;
 using Agent.Storage.Audit;
 using Agent.Storage.Approvals;
@@ -16,6 +17,9 @@ using Agent.Storage.Resources;
 using Agent.Storage.Sessions;
 using Agent.Tools.Files;
 using Agent.Tools.Patches;
+using Agent.Tools;
+using Agent.Tools.Tooling;
+using System.Runtime.InteropServices;
 
 var failures = new List<string>();
 
@@ -117,12 +121,16 @@ await VerifyModelStreaming(failures);
 await VerifyModelHttpError(failures);
 await VerifyModelCancellation(failures);
 await VerifyAgentRuntime(failures);
+await VerifyAgentRuntimeToolExecution(failures);
+VerifyToolPolicy(failures);
 VerifyReadOnlyFileTools(failures);
 VerifyPatchProposalWorkflow(failures);
 VerifyApprovalGates(failures);
+await VerifyWorkspaceToolExecutor(failures);
 VerifyResourceLoading(failures);
 VerifySessionTree(failures);
 VerifyLocalhostBinding(failures);
+VerifyBundledToolResolver(failures);
 
 if (failures.Count == 0)
 {
@@ -266,6 +274,71 @@ static async Task VerifyAgentRuntime(List<string> failures)
     if (completed?.AssistantMessage != "Hello")
     {
         failures.Add("Agent runtime should emit final assistant message.");
+    }
+}
+
+static async Task VerifyAgentRuntimeToolExecution(List<string> failures)
+{
+    var runtime = new AgentRuntime(new ToolCallingModelClient(), "test-model", new FakeToolExecutor());
+    var events = new List<AgentRuntimeEvent>();
+
+    await foreach (var runtimeEvent in runtime.RunTurnAsync(Array.Empty<ChatMessage>(), "Use a tool", CancellationToken.None))
+    {
+        events.Add(runtimeEvent);
+    }
+
+    if (!events.OfType<AgentToolCallCompleted>().Any(result => result.Name == "read_file" && result.Success))
+    {
+        failures.Add("Agent runtime should execute observed tool calls.");
+    }
+
+    var completed = events.OfType<AgentTurnCompleted>().SingleOrDefault();
+    if (completed?.AssistantMessage != "Tool result handled")
+    {
+        failures.Add("Agent runtime should continue after tool results and emit final assistant message.");
+    }
+}
+
+static void VerifyToolPolicy(List<string> failures)
+{
+    var policy = new ToolPolicyEngine();
+    var read = new ToolOperation("read_file", ToolOperationKind.Read, ToolRisk.Low, MutatesWorkspace: false);
+    var write = new ToolOperation("write_file", ToolOperationKind.Write, ToolRisk.Medium, MutatesWorkspace: true);
+    var shell = new ToolOperation("propose_shell_command", ToolOperationKind.Shell, ToolRisk.Critical, MutatesWorkspace: false);
+
+    if (policy.Evaluate(read, ExecutionMode.Run, ApprovalMode.ReadOnly).Kind != ToolPolicyDecisionKind.Allow)
+    {
+        failures.Add("ReadOnly mode should allow read operations.");
+    }
+
+    if (policy.Evaluate(write, ExecutionMode.Run, ApprovalMode.ReadOnly).Kind != ToolPolicyDecisionKind.Deny)
+    {
+        failures.Add("ReadOnly mode should deny writes.");
+    }
+
+    if (policy.Evaluate(write, ExecutionMode.Run, ApprovalMode.Balanced).Kind != ToolPolicyDecisionKind.Allow)
+    {
+        failures.Add("Balanced mode should allow standard workspace writes.");
+    }
+
+    if (policy.Evaluate(write, ExecutionMode.Run, ApprovalMode.ApprovalFirst).Kind != ToolPolicyDecisionKind.RequireApproval)
+    {
+        failures.Add("ApprovalFirst mode should require approval for writes.");
+    }
+
+    if (policy.Evaluate(shell, ExecutionMode.Run, ApprovalMode.Balanced).Kind != ToolPolicyDecisionKind.RequireApproval)
+    {
+        failures.Add("Balanced mode should require approval for shell commands.");
+    }
+
+    if (policy.Evaluate(shell, ExecutionMode.Run, ApprovalMode.DangerFullAccess).Kind != ToolPolicyDecisionKind.Allow)
+    {
+        failures.Add("DangerFullAccess mode should allow supported shell commands after command policy checks.");
+    }
+
+    if (policy.Evaluate(write, ExecutionMode.Plan, ApprovalMode.DangerFullAccess).Kind != ToolPolicyDecisionKind.Deny)
+    {
+        failures.Add("Plan mode should deny mutations even with DangerFullAccess approval mode.");
     }
 }
 
@@ -454,6 +527,114 @@ static void VerifyApprovalGates(List<string> failures)
     }
 }
 
+static async Task VerifyWorkspaceToolExecutor(List<string> failures)
+{
+    var root = Path.Combine(Path.GetTempPath(), "LocalCodingAgent.WorkspaceTools", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root);
+    File.WriteAllText(Path.Combine(root, "note.txt"), "old\n");
+
+    var appRoot = Path.Combine(Path.GetTempPath(), "LocalCodingAgent.WorkspaceToolStore", Guid.NewGuid().ToString("N"));
+    var paths = new AppDataPaths(
+        RootDirectory: appRoot,
+        ConfigFilePath: Path.Combine(appRoot, "config.json"),
+        SessionsDirectory: Path.Combine(appRoot, "sessions"),
+        ApprovalsDirectory: Path.Combine(appRoot, "approvals"),
+        AuditLogDirectory: Path.Combine(appRoot, "audit"));
+
+    var workspace = WorkspaceSelector.Select(root);
+    var configuration = new AgentConfiguration();
+    var approvalStore = new ApprovalStore(paths);
+    var audit = new AuditLog(paths);
+
+    var balanced = new WorkspaceToolExecutor(
+        workspace,
+        configuration,
+        approvalStore,
+        audit,
+        ExecutionMode.Run,
+        ApprovalMode.Balanced,
+        "session-tools");
+
+    var write = await balanced.ExecuteAsync(
+        new AgentToolInvocation("call-write", "write_file", "{\"path\":\"note.txt\",\"content\":\"new\\n\"}"),
+        CancellationToken.None);
+
+    if (!write.Success || File.ReadAllText(Path.Combine(root, "note.txt")) != "new\n")
+    {
+        failures.Add($"Balanced write_file should apply text edits immediately. Result={write.Content}");
+    }
+
+    if (audit.ReadAll().All(evt => evt.Action != "file_write" || evt.Outcome != "auto_applied"))
+    {
+        failures.Add("Balanced write_file should audit auto-applied edits.");
+    }
+
+    var approvalFirst = new WorkspaceToolExecutor(
+        workspace,
+        configuration,
+        approvalStore,
+        audit,
+        ExecutionMode.Run,
+        ApprovalMode.ApprovalFirst,
+        "session-tools");
+
+    var pendingWrite = await approvalFirst.ExecuteAsync(
+        new AgentToolInvocation("call-pending", "write_file", "{\"path\":\"note.txt\",\"content\":\"pending\\n\"}"),
+        CancellationToken.None);
+
+    if (!pendingWrite.Success
+        || File.ReadAllText(Path.Combine(root, "note.txt")) != "new\n"
+        || approvalStore.ListPending(workspace.RootPath).All(request => request.OperationType != "patch"))
+    {
+        failures.Add("ApprovalFirst write_file should create a pending patch approval without changing the file.");
+    }
+
+    var denied = await balanced.ExecuteAsync(
+        new AgentToolInvocation("call-denied", "write_file", "{\"path\":\"../outside.txt\",\"content\":\"bad\"}"),
+        CancellationToken.None);
+
+    if (denied.Success)
+    {
+        failures.Add("Workspace tool executor should deny writes outside the workspace.");
+    }
+
+    var shellPending = await balanced.ExecuteAsync(
+        new AgentToolInvocation("call-shell", "propose_shell_command", "{\"command\":\"echo shell-ok\"}"),
+        CancellationToken.None);
+
+    if (!shellPending.Success || approvalStore.ListPending(workspace.RootPath).All(request => request.OperationType != "shell"))
+    {
+        failures.Add("Balanced shell command should create a pending approval.");
+    }
+
+    var danger = new WorkspaceToolExecutor(
+        workspace,
+        configuration,
+        approvalStore,
+        audit,
+        ExecutionMode.Run,
+        ApprovalMode.DangerFullAccess,
+        "session-tools");
+
+    var shellRun = await danger.ExecuteAsync(
+        new AgentToolInvocation("call-shell-run", "propose_shell_command", "{\"command\":\"echo shell-ok\"}"),
+        CancellationToken.None);
+
+    if (!shellRun.Success || !shellRun.Content.Contains("shell-ok", StringComparison.OrdinalIgnoreCase))
+    {
+        failures.Add($"DangerFullAccess shell command should execute with captured output. Result={shellRun.Content}");
+    }
+
+    var blockedShell = await danger.ExecuteAsync(
+        new AgentToolInvocation("call-shell-blocked", "propose_shell_command", "{\"command\":\"rm -rf temp\"}"),
+        CancellationToken.None);
+
+    if (blockedShell.Success)
+    {
+        failures.Add("Blocked shell patterns should be denied even in DangerFullAccess mode.");
+    }
+}
+
 static void VerifyResourceLoading(List<string> failures)
 {
     var appRoot = Path.Combine(Path.GetTempPath(), "LocalCodingAgent.Resources.App", Guid.NewGuid().ToString("N"));
@@ -464,12 +645,18 @@ static void VerifyResourceLoading(List<string> failures)
     Directory.CreateDirectory(Path.Combine(appRoot, "skills", "global"));
     Directory.CreateDirectory(Path.Combine(workspaceRoot, ".agent", "skills", "review"));
     Directory.CreateDirectory(Path.Combine(workspaceRoot, ".agent", "prompts"));
+    Directory.CreateDirectory(Path.Combine(workspaceRoot, ".pi", "skills", "review"));
+    Directory.CreateDirectory(Path.Combine(workspaceRoot, ".pi", "prompts"));
 
     File.WriteAllText(Path.Combine(appRoot, "AGENTS.md"), "global instructions");
     File.WriteAllText(Path.Combine(workspaceRoot, "AGENTS.md"), "workspace instructions");
     File.WriteAllText(Path.Combine(appRoot, "skills", "global", "SKILL.md"), "description: global skill\nbody");
     File.WriteAllText(Path.Combine(workspaceRoot, ".agent", "skills", "review", "SKILL.md"), "description: review code\nbody");
+    File.WriteAllText(Path.Combine(workspaceRoot, ".pi", "skills", "review", "SKILL.md"), "description: pi review\nbody");
     File.WriteAllText(Path.Combine(workspaceRoot, ".agent", "prompts", "fix.md"), "Fix {{target}} with {{constraint}}.");
+    File.WriteAllText(Path.Combine(workspaceRoot, ".pi", "prompts", "fix.md"), "PI fix {{target}} with {{constraint}}.");
+    File.WriteAllText(Path.Combine(workspaceRoot, ".pi", "SYSTEM.md"), "PI system prompt");
+    File.WriteAllText(Path.Combine(workspaceRoot, ".pi", "APPEND_SYSTEM.md"), "PI appended prompt");
 
     var paths = new AppDataPaths(
         RootDirectory: appRoot,
@@ -488,16 +675,18 @@ static void VerifyResourceLoading(List<string> failures)
         failures.Add("AGENTS.md loading order should be deterministic: global then workspace.");
     }
 
-    if (bundle.Skills.Count != 2 || bundle.Skills.All(skill => skill.Name != "review"))
+    if (bundle.Skills.Count != 2 || bundle.Skills.SingleOrDefault(skill => skill.Name == "review")?.Description != "pi review")
     {
-        failures.Add("ResourceLoader should load global and workspace skills.");
+        failures.Add("ResourceLoader should load skills with .pi overriding duplicate .agent names.");
     }
 
     var systemPrompt = bundle.BuildSystemPrompt();
     if (!systemPrompt.Contains("global instructions", StringComparison.Ordinal)
-        || !systemPrompt.Contains("review: review code", StringComparison.Ordinal))
+        || !systemPrompt.StartsWith("PI system prompt", StringComparison.Ordinal)
+        || !systemPrompt.Contains("PI appended prompt", StringComparison.Ordinal)
+        || !systemPrompt.Contains("review: pi review", StringComparison.Ordinal))
     {
-        failures.Add("System prompt should include AGENTS.md content and skill metadata.");
+        failures.Add("System prompt should include .pi system prompt, append prompt, AGENTS.md content, and skill metadata.");
     }
 
     var prompt = bundle.Prompts.SingleOrDefault(candidate => candidate.Name == "fix");
@@ -507,9 +696,9 @@ static void VerifyResourceLoading(List<string> failures)
         ["constraint"] = "tests"
     });
 
-    if (expanded != "Fix bug with tests.")
+    if (expanded != "PI fix bug with tests.")
     {
-        failures.Add("Prompt template expansion should replace provided placeholders.");
+        failures.Add("Prompt template expansion should use .pi precedence and replace provided placeholders.");
     }
 }
 
@@ -581,6 +770,72 @@ static void VerifyLocalhostBinding(List<string> failures)
     }
 }
 
+static void VerifyBundledToolResolver(List<string> failures)
+{
+    var root = Path.Combine(Path.GetTempPath(), "LocalCodingAgent.ToolResolver", Guid.NewGuid().ToString("N"));
+    var rid = GetCurrentRuntimeId();
+    var toolDirectory = Path.Combine(root, "tools", rid);
+    Directory.CreateDirectory(toolDirectory);
+
+    var toolFileName = OperatingSystem.IsWindows() ? "rg.exe" : "rg";
+    var bundledTool = Path.Combine(toolDirectory, toolFileName);
+    File.WriteAllText(bundledTool, "fake");
+
+    var resolver = new BundledToolResolver(new AgentConfiguration(), root);
+    if (!string.Equals(resolver.Resolve("rg"), bundledTool, StringComparison.Ordinal))
+    {
+        failures.Add("BundledToolResolver should find bundled tools for the current runtime id.");
+    }
+
+    var configured = Path.Combine(root, "configured-rg");
+    File.WriteAllText(configured, "fake");
+    var configuredResolver = new BundledToolResolver(new AgentConfiguration
+    {
+        ToolPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["rg"] = configured
+        }
+    }, root);
+
+    if (!string.Equals(configuredResolver.Resolve("rg"), configured, StringComparison.Ordinal))
+    {
+        failures.Add("BundledToolResolver should prefer configured tool paths over bundled tools.");
+    }
+
+    if (resolver.Resolve($"missing-{Guid.NewGuid():N}") is not null)
+    {
+        failures.Add("BundledToolResolver should return null for missing tools that are not on PATH.");
+    }
+}
+
+static string GetCurrentRuntimeId()
+{
+    var arch = RuntimeInformation.ProcessArchitecture switch
+    {
+        Architecture.Arm64 => "arm64",
+        Architecture.X64 => "x64",
+        Architecture.X86 => "x86",
+        _ => RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()
+    };
+
+    if (OperatingSystem.IsWindows())
+    {
+        return $"win-{arch}";
+    }
+
+    if (OperatingSystem.IsMacOS())
+    {
+        return $"osx-{arch}";
+    }
+
+    if (OperatingSystem.IsLinux())
+    {
+        return $"linux-{arch}";
+    }
+
+    return $"{RuntimeInformation.OSDescription.ToLowerInvariant()}-{arch}";
+}
+
 static void VerifySymlinkDenied(
     string root,
     WorkspaceContext workspace,
@@ -633,5 +888,54 @@ internal sealed class FakeModelClient : IModelClient
         yield return new ModelTextDelta("Hel");
         yield return new ModelTextDelta("lo");
         yield return new ModelCompleted();
+    }
+}
+
+internal sealed class ToolCallingModelClient : IModelClient
+{
+    public async IAsyncEnumerable<ModelStreamEvent> StreamChatAsync(
+        ChatCompletionRequest request,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await Task.Yield();
+
+        if (request.Messages.Any(message => message.Role == "tool"))
+        {
+            yield return new ModelTextDelta("Tool result handled");
+            yield return new ModelCompleted();
+            yield break;
+        }
+
+        yield return new ModelToolCallDelta(0, "call_1", "read_file", "{\"path\":\"README.md\"}");
+        yield return new ModelCompleted();
+    }
+}
+
+internal sealed class FakeToolExecutor : IAgentToolExecutor
+{
+    public IReadOnlyList<AgentToolDefinition> GetToolDefinitions()
+    {
+        return new[]
+        {
+            new AgentToolDefinition(
+                "read_file",
+                "Read a file.",
+                new Dictionary<string, AgentToolParameter>
+                {
+                    ["path"] = new("string", "Path to read.")
+                },
+                new[] { "path" })
+        };
+    }
+
+    public Task<AgentToolExecutionResult> ExecuteAsync(
+        AgentToolInvocation invocation,
+        CancellationToken cancellationToken)
+    {
+        return Task.FromResult(AgentToolExecutionResult.FromObject(new
+        {
+            path = "README.md",
+            content = "ok"
+        }));
     }
 }
