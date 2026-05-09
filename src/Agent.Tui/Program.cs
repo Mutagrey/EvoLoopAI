@@ -44,17 +44,25 @@ internal sealed partial class TuiProgram
     private readonly List<ChatMessage> _history = new();
     private readonly List<SessionRecord> _sessions = new();
     private readonly List<ApprovalRequest> _approvals = new();
+    private readonly List<TuiActivityEntry> _activityEntries = new();
     private readonly List<string> _sessionRows = new();
     private readonly List<string> _approvalRows = new();
 
     private Window _window = null!;
     private TextField _workspaceField = null!;
+    private Label _workspaceSummaryLabel = null!;
     private Label _configLabel = null!;
     private Label _modeLabel = null!;
+    private Label _approvalModeLabel = null!;
+    private Label _sessionsMetaLabel = null!;
+    private Label _chatMetaLabel = null!;
+    private Label _activityMetaLabel = null!;
+    private Label _approvalsMetaLabel = null!;
+    private Label _diffMetaLabel = null!;
     private ListView _sessionsList = null!;
     private ListView _approvalsList = null!;
+    private ListView _activityList = null!;
     private TextView _transcript = null!;
-    private TextView _activity = null!;
     private TextView _diff = null!;
     private TextField _message = null!;
     private Button _sendButton = null!;
@@ -80,6 +88,7 @@ internal sealed partial class TuiProgram
     private Task<int> RunAsync()
     {
         Application.Init();
+        TuiTheme.Apply();
         try
         {
             BuildUi();
@@ -96,6 +105,7 @@ internal sealed partial class TuiProgram
     private void BuildUi()
     {
         var top = Application.Top;
+        top.ColorScheme = TuiTheme.TopLevel;
         var menu = new MenuBar(new[]
         {
             new MenuBarItem("_Agent", new[]
@@ -109,172 +119,312 @@ internal sealed partial class TuiProgram
                 new MenuItem("_Reload", "", RefreshAll)
             })
         });
+        menu.ColorScheme = TuiTheme.TopLevel;
         top.Add(menu);
 
-        _window = new Window("EvoLoop Local Coding Agent")
+        _window = new Window()
         {
             X = 0,
             Y = 1,
             Width = Dim.Fill(),
             Height = Dim.Fill()
         };
+        TuiTheme.StyleWindow(_window);
         top.Add(_window);
 
-        var workspaceLabel = new Label("Workspace")
+        var brandLabel = new Label("EVOLOOP")
         {
             X = 1,
             Y = 0
         };
-        _workspaceField = new TextField("")
+        brandLabel.ColorScheme = TuiTheme.Brand;
+
+        var subtitleLabel = new Label("Local coding agent  /  dark terminal UI")
         {
-            X = Pos.Right(workspaceLabel) + 1,
-            Y = 0,
-            Width = Dim.Fill(32)
+            X = Pos.Right(brandLabel) + 2,
+            Y = 0
+        };
+        subtitleLabel.ColorScheme = TuiTheme.Muted;
+
+        var workspaceLabel = new Label("WORKSPACE")
+        {
+            X = 1,
+            Y = 1
+        };
+        workspaceLabel.ColorScheme = TuiTheme.SectionTitle;
+
+        _workspaceField = new TextField(_workspace.RootPath)
+        {
+            X = Pos.Right(workspaceLabel) + 2,
+            Y = 1,
+            Width = Dim.Fill(24),
+            ColorScheme = TuiTheme.Input
         };
         var openButton = new Button("Open")
         {
             X = Pos.Right(_workspaceField) + 1,
-            Y = 0
+            Y = 1,
+            ColorScheme = TuiTheme.SecondaryButton
         };
         openButton.Clicked += () => LoadWorkspace(_workspaceField.Text.ToString() ?? ".");
         var settingsButton = new Button("Settings")
         {
             X = Pos.Right(openButton) + 1,
-            Y = 0
+            Y = 1,
+            ColorScheme = TuiTheme.SecondaryButton
         };
         settingsButton.Clicked += ShowSettings;
+
+        _workspaceSummaryLabel = new Label("")
+        {
+            X = 1,
+            Y = 2,
+            Width = Dim.Fill()
+        };
+        _workspaceSummaryLabel.ColorScheme = TuiTheme.Muted;
 
         _configLabel = new Label("")
         {
             X = 1,
-            Y = 1,
-            Width = Dim.Percent(70)
+            Y = 3,
+            Width = 28
         };
+        _configLabel.ColorScheme = TuiTheme.Success;
+
         _modeLabel = new Label("")
         {
             X = Pos.Right(_configLabel) + 1,
-            Y = 1,
+            Y = 3,
+            Width = 22
+        };
+        _modeLabel.ColorScheme = TuiTheme.Accent;
+
+        _approvalModeLabel = new Label("")
+        {
+            X = Pos.Right(_modeLabel) + 1,
+            Y = 3,
             Width = Dim.Fill()
         };
+        _approvalModeLabel.ColorScheme = TuiTheme.Warning;
 
-        var left = new FrameView("Sessions")
+        var left = new FrameView(" Sessions ")
         {
-            X = 0,
-            Y = 3,
-            Width = 30,
-            Height = Dim.Fill(7)
+            X = 1,
+            Y = 5,
+            Width = 28,
+            Height = Dim.Fill(1)
         };
-        _sessionsList = new ListView(_sessionRows)
+        TuiTheme.StylePanel(left);
+        _sessionsMetaLabel = new Label("")
         {
             X = 0,
             Y = 0,
-            Width = Dim.Fill(),
-            Height = Dim.Fill(3)
+            Width = Dim.Fill()
         };
+        _sessionsMetaLabel.ColorScheme = TuiTheme.Muted;
+        _sessionsList = new ListView(_sessionRows)
+        {
+            X = 0,
+            Y = 1,
+            Width = Dim.Fill(),
+            Height = Dim.Fill(3),
+            ColorScheme = TuiTheme.Surface
+        };
+        _sessionsList.OpenSelectedItem += _ => LoadSelectedSession();
         var loadSession = new Button("Load")
         {
             X = 0,
-            Y = Pos.Bottom(_sessionsList)
+            Y = Pos.Bottom(_sessionsList),
+            ColorScheme = TuiTheme.SecondaryButton
         };
         loadSession.Clicked += LoadSelectedSession;
         var newSession = new Button("New")
         {
             X = Pos.Right(loadSession) + 1,
-            Y = Pos.Top(loadSession)
+            Y = Pos.Top(loadSession),
+            ColorScheme = TuiTheme.PrimaryButton
         };
         newSession.Clicked += NewSession;
-        left.Add(_sessionsList, loadSession, newSession);
+        left.Add(_sessionsMetaLabel, _sessionsList, loadSession, newSession);
 
-        var center = new FrameView("Chat")
+        var center = new FrameView(" Chat ")
         {
             X = Pos.Right(left),
-            Y = 3,
-            Width = Dim.Fill(44),
-            Height = Dim.Fill(7)
+            Y = 5,
+            Width = Dim.Fill(38),
+            Height = Dim.Fill(1)
         };
-        _transcript = new TextView
+        TuiTheme.StylePanel(center);
+        _chatMetaLabel = new Label("")
         {
             X = 0,
             Y = 0,
-            Width = Dim.Fill(),
-            Height = Dim.Fill(4),
-            ReadOnly = true,
-            WordWrap = true
+            Width = Dim.Fill()
         };
+        _chatMetaLabel.ColorScheme = TuiTheme.Muted;
+        _transcript = new TextView
+        {
+            X = 0,
+            Y = 1,
+            Width = Dim.Fill(),
+            Height = Dim.Fill(5),
+            ReadOnly = true,
+            WordWrap = true,
+            ColorScheme = TuiTheme.Transcript
+        };
+        var composerLabel = new Label("MESSAGE  /  ENTER sends")
+        {
+            X = 0,
+            Y = Pos.Bottom(_transcript) + 1
+        };
+        composerLabel.ColorScheme = TuiTheme.SectionTitle;
         _message = new TextField("")
         {
             X = 0,
-            Y = Pos.Bottom(_transcript),
-            Width = Dim.Fill(10)
+            Y = Pos.Bottom(composerLabel),
+            Width = Dim.Fill(12),
+            ColorScheme = TuiTheme.Input
+        };
+        _message.KeyPress += async args =>
+        {
+            if (args.KeyEvent.Key != Key.Enter)
+            {
+                return;
+            }
+
+            args.Handled = true;
+            await SendMessageAsync();
         };
         _sendButton = new Button("Send")
         {
             X = Pos.Right(_message) + 1,
-            Y = Pos.Top(_message)
+            Y = Pos.Top(_message),
+            ColorScheme = TuiTheme.PrimaryButton
         };
         _sendButton.Clicked += async () => await SendMessageAsync();
-        center.Add(_transcript, _message, _sendButton);
+        center.Add(_chatMetaLabel, _transcript, composerLabel, _message, _sendButton);
 
-        var right = new FrameView("Activity / Approvals")
+        var right = new FrameView(" Activity ")
         {
             X = Pos.Right(center),
-            Y = 3,
-            Width = 44,
-            Height = Dim.Fill(7)
+            Y = 5,
+            Width = 37,
+            Height = Dim.Fill(1)
         };
-        _activity = new TextView
+        TuiTheme.StylePanel(right);
+        _activityMetaLabel = new Label("")
         {
             X = 0,
             Y = 0,
+            Width = Dim.Fill()
+        };
+        _activityMetaLabel.ColorScheme = TuiTheme.Muted;
+        _activityList = new ListView(_activityEntries)
+        {
+            X = 0,
+            Y = 1,
             Width = Dim.Fill(),
             Height = 8,
-            ReadOnly = true,
-            WordWrap = true
+            ColorScheme = TuiTheme.Surface
         };
+        _activityList.RowRender += args =>
+        {
+            if (args.Row < 0 || args.Row >= _activityEntries.Count)
+            {
+                return;
+            }
+
+            var entry = _activityEntries[args.Row];
+            args.RowAttribute = TuiTheme.ResolveActivityAttribute(
+                entry.Kind,
+                args.Row == _activityList.SelectedItem,
+                _activityList.HasFocus);
+        };
+        _approvalsMetaLabel = new Label("No pending approvals")
+        {
+            X = 0,
+            Y = Pos.Bottom(_activityList) + 1,
+            Width = Dim.Fill()
+        };
+        _approvalsMetaLabel.ColorScheme = TuiTheme.Warning;
         _approvalsList = new ListView(_approvalRows)
         {
             X = 0,
-            Y = Pos.Bottom(_activity),
+            Y = Pos.Bottom(_approvalsMetaLabel),
             Width = Dim.Fill(),
-            Height = 5
+            Height = 5,
+            ColorScheme = TuiTheme.Surface
+        };
+        _approvalsList.RowRender += args =>
+        {
+            args.RowAttribute = TuiTheme.ResolveApprovalAttribute(
+                args.Row == _approvalsList.SelectedItem,
+                _approvalsList.HasFocus);
         };
         var showDiff = new Button("Diff")
         {
             X = 0,
-            Y = Pos.Bottom(_approvalsList)
+            Y = Pos.Bottom(_approvalsList),
+            ColorScheme = TuiTheme.SecondaryButton
         };
         showDiff.Clicked += ShowSelectedApproval;
         var approve = new Button("Approve")
         {
             X = Pos.Right(showDiff) + 1,
-            Y = Pos.Top(showDiff)
+            Y = Pos.Top(showDiff),
+            ColorScheme = TuiTheme.PrimaryButton
         };
         approve.Clicked += () => DecideSelectedApproval(approve: true);
         var reject = new Button("Reject")
         {
             X = Pos.Right(approve) + 1,
-            Y = Pos.Top(approve)
+            Y = Pos.Top(approve),
+            ColorScheme = TuiTheme.Warning
         };
         reject.Clicked += () => DecideSelectedApproval(approve: false);
+        _diffMetaLabel = new Label("Select an approval to inspect")
+        {
+            X = 0,
+            Y = Pos.Bottom(showDiff) + 1,
+            Width = Dim.Fill()
+        };
+        _diffMetaLabel.ColorScheme = TuiTheme.SectionTitle;
         _diff = new TextView
         {
             X = 0,
-            Y = Pos.Bottom(showDiff),
+            Y = Pos.Bottom(_diffMetaLabel),
             Width = Dim.Fill(),
             Height = Dim.Fill(),
             ReadOnly = true,
-            WordWrap = false
+            WordWrap = false,
+            ColorScheme = TuiTheme.Surface
         };
-        right.Add(_activity, _approvalsList, showDiff, approve, reject, _diff);
+        right.Add(_activityMetaLabel, _activityList, _approvalsMetaLabel, _approvalsList, showDiff, approve, reject, _diffMetaLabel, _diff);
 
         var status = new StatusBar(new[]
         {
             new StatusItem(Key.CtrlMask | Key.Q, "~^Q~ Quit", () => Application.RequestStop()),
             new StatusItem(Key.F2, "~F2~ Settings", ShowSettings),
-            new StatusItem(Key.F5, "~F5~ Refresh", RefreshAll)
+            new StatusItem(Key.F5, "~F5~ Refresh", RefreshAll),
+            new StatusItem(Key.CtrlMask | Key.N, "~^N~ New Session", NewSession),
+            new StatusItem(Key.Enter, "~Enter~ Send", async () => await SendMessageAsync())
         });
+        status.ColorScheme = TuiTheme.TopLevel;
 
-        _window.Add(workspaceLabel, _workspaceField, openButton, settingsButton, _configLabel, _modeLabel, left, center, right);
+        _window.Add(
+            brandLabel,
+            subtitleLabel,
+            workspaceLabel,
+            _workspaceField,
+            openButton,
+            settingsButton,
+            _workspaceSummaryLabel,
+            _configLabel,
+            _modeLabel,
+            _approvalModeLabel,
+            left,
+            center,
+            right);
         top.Add(status);
     }
 
@@ -292,9 +442,9 @@ internal sealed partial class TuiProgram
         _configurationResult = _configurationStore.Load(_paths);
         _context = new ResourceLoader().Load(_paths, _workspace);
         RememberWorkspace(_workspace.RootPath);
-        AddSystemPrompt();
         SelectLatestSession();
         RefreshAll();
+        _message.SetFocus();
     }
 
     private void RefreshAll()
@@ -308,10 +458,16 @@ internal sealed partial class TuiProgram
     private void RefreshHeader()
     {
         var config = _configurationResult.Configuration;
-        var model = string.IsNullOrWhiteSpace(config.DefaultModel) ? "(model not set)" : config.DefaultModel;
-        var configState = _configurationResult.Exists ? "config ok" : "config missing";
-        _configLabel.Text = $"{configState}; {model}";
-        _modeLabel.Text = $"mode {config.DefaultExecutionMode}; approval {config.DefaultApprovalMode}";
+        _workspaceSummaryLabel.Text = TuiTextFormatter.FormatWorkspaceSummary(_workspace);
+        _workspaceSummaryLabel.ColorScheme = _workspace.Exists ? TuiTheme.Muted : TuiTheme.Error;
+        _configLabel.Text = TuiTextFormatter.FormatConfigStatus(_configurationResult);
+        _configLabel.ColorScheme = _configurationResult.Exists ? TuiTheme.Success : TuiTheme.Error;
+        _modeLabel.Text = TuiTextFormatter.FormatModeStatus(config.DefaultExecutionMode);
+        _modeLabel.ColorScheme = TuiTheme.Accent;
+        _approvalModeLabel.Text = TuiTextFormatter.FormatApprovalStatus(config.DefaultApprovalMode);
+        _approvalModeLabel.ColorScheme = config.DefaultApprovalMode == ApprovalMode.ApprovalFirst
+            ? TuiTheme.Warning
+            : TuiTheme.Muted;
     }
 
     private void RefreshSessions()
@@ -322,10 +478,16 @@ internal sealed partial class TuiProgram
             .OrderByDescending(session => session.CreatedAtUtc));
 
         _sessionRows.Clear();
-        _sessionRows.AddRange(_sessions.Select(session =>
-            $"{ShortId(session.Id)}  {session.CreatedAtUtc:yyyy-MM-dd HH:mm}  {session.Title ?? "(untitled)"}"));
+        _sessionRows.AddRange(_sessions.Select(TuiTextFormatter.FormatSessionRow));
 
         _sessionsList.SetSource(_sessionRows);
+        if (_sessions.Count > 0)
+        {
+            var selectedIndex = Math.Max(0, _sessions.FindIndex(session => string.Equals(session.Id, _sessionId, StringComparison.Ordinal)));
+            _sessionsList.SelectedItem = selectedIndex;
+        }
+
+        _sessionsMetaLabel.Text = TuiTextFormatter.FormatSessionsMeta(_sessions.Count, _sessionId);
     }
 
     private void RefreshApprovals()
@@ -335,11 +497,19 @@ internal sealed partial class TuiProgram
             .OrderByDescending(approval => approval.CreatedAtUtc));
 
         _approvalRows.Clear();
-        _approvalRows.AddRange(_approvals.Select(approval =>
-            $"{ShortId(approval.Id)}  {approval.OperationType}  {string.Join(", ", approval.TargetPaths)}"));
+        _approvalRows.AddRange(_approvals.Select(TuiTextFormatter.FormatApprovalRow));
 
         _approvalsList.SetSource(_approvalRows);
-        _diff.Text = _approvals.Count == 0 ? "" : _approvals[0].Diff;
+        if (_approvals.Count > 0)
+        {
+            if (_approvalsList.SelectedItem < 0 || _approvalsList.SelectedItem >= _approvals.Count)
+            {
+                _approvalsList.SelectedItem = 0;
+            }
+        }
+
+        _approvalsMetaLabel.Text = TuiTextFormatter.FormatApprovalMeta(_approvals.Count);
+        UpdateApprovalPreview();
     }
 
     private void SelectLatestSession()
@@ -363,7 +533,7 @@ internal sealed partial class TuiProgram
         _sessionId = _sessions[_sessionsList.SelectedItem].Id;
         RestoreHistory();
         LoadTranscript();
-        AddActivity($"Loaded session {_sessionId}");
+        AddActivity($"loaded session {_sessionId}", TuiActivityKind.Info);
     }
 
     private void NewSession()
@@ -378,9 +548,10 @@ internal sealed partial class TuiProgram
             CreatedAtUtc: DateTimeOffset.UtcNow,
             WorkspaceRoot: _workspace.RootPath,
             Title: null));
-        _transcript.Text = "";
-        AddActivity($"Started session {_sessionId}");
+        _transcript.Text = TuiTextFormatter.FormatTranscript(Array.Empty<(string Role, string Content)>());
+        AddActivity($"started session {_sessionId}", TuiActivityKind.Info);
         RefreshSessions();
+        RefreshHeaderAndMeta();
     }
 
     private void RestoreHistory()
@@ -404,7 +575,8 @@ internal sealed partial class TuiProgram
     {
         if (string.IsNullOrWhiteSpace(_sessionId))
         {
-            _transcript.Text = "No session selected. Type a message to start one.";
+            _transcript.Text = "No session selected.\n\nCreate a session or send a message to begin.";
+            _chatMetaLabel.Text = "No active session";
             return;
         }
 
@@ -412,12 +584,11 @@ internal sealed partial class TuiProgram
             .Where(sessionEvent => sessionEvent.Kind == "message")
             .Select(TryReadMessage)
             .Where(message => message is not null)
-            .Select(message => $"{message!.Value.Role}: {message.Value.Content}")
+            .Select(message => message!.Value)
             .ToArray();
 
-        _transcript.Text = events.Length == 0
-            ? "No messages yet."
-            : string.Join(Environment.NewLine + Environment.NewLine, events);
+        _transcript.Text = TuiTextFormatter.FormatTranscript(events);
+        _chatMetaLabel.Text = TuiTextFormatter.FormatChatMeta(_sessionId, events.Length);
     }
 
     private async Task SendMessageAsync()
@@ -447,6 +618,7 @@ internal sealed partial class TuiProgram
         AppendTranscript("user", text);
         AppendMessageEvent(_sessionId!, SessionEntryRole.User, text);
         var userEntryId = AppendEntry(_sessionId!, _activeParentEntryId, SessionEntryRole.User, text);
+        _chatMetaLabel.Text = TuiTextFormatter.FormatChatMeta(_sessionId, _history.Count + 1);
 
         var runtime = new AgentRuntime(
             new OpenAiChatCompletionsClient(new HttpClient(), config),
@@ -463,12 +635,12 @@ internal sealed partial class TuiProgram
                 switch (runtimeEvent)
                 {
                     case AgentTurnStarted started:
-                        AddActivity($"turn started; max tool turns {started.MaxToolTurns}");
+                        AddActivity($"turn started  max tool turns {started.MaxToolTurns}", TuiActivityKind.Info);
                         AppendRuntimeEvent(_sessionId!, "turn_started", new { started.MaxToolTurns });
                         break;
 
                     case AgentToolLoopIteration iteration:
-                        AddActivity($"loop {iteration.TurnIndex}/{iteration.MaxToolTurns}");
+                        AddActivity($"loop {iteration.TurnIndex}/{iteration.MaxToolTurns}", TuiActivityKind.Muted);
                         AppendRuntimeEvent(_sessionId!, "tool_loop_iteration", new { iteration.TurnIndex, iteration.MaxToolTurns });
                         break;
 
@@ -477,7 +649,7 @@ internal sealed partial class TuiProgram
                         break;
 
                     case AgentToolCallObserved observed:
-                        AddActivity($"tool requested: {observed.Name ?? "unknown"}");
+                        AddActivity($"tool requested  {observed.Name ?? "unknown"}", TuiActivityKind.Tool);
                         AppendRuntimeEvent(_sessionId!, "tool_call_observed", new
                         {
                             observed.Index,
@@ -488,7 +660,7 @@ internal sealed partial class TuiProgram
                         break;
 
                     case AgentToolCallStarted started:
-                        AddActivity($"running {started.Name} {SanitizeArguments(started.ArgumentsJson)}");
+                        AddActivity($"running {started.Name}  {SanitizeArguments(started.ArgumentsJson)}", TuiActivityKind.Tool);
                         AppendRuntimeEvent(_sessionId!, "tool_call_started", new
                         {
                             started.Id,
@@ -498,7 +670,9 @@ internal sealed partial class TuiProgram
                         break;
 
                     case AgentToolCallCompleted completed:
-                        AddActivity($"{completed.Name} success={completed.Success}");
+                        AddActivity(
+                            $"{completed.Name} success={completed.Success}",
+                            completed.Success ? TuiActivityKind.Success : TuiActivityKind.Error);
                         AppendRuntimeEvent(_sessionId!, "tool_result", new
                         {
                             completed.Id,
@@ -509,7 +683,7 @@ internal sealed partial class TuiProgram
                         break;
 
                     case AgentApprovalCreated approval:
-                        AddActivity($"waiting approval: {approval.ApprovalId}");
+                        AddActivity($"waiting approval  {approval.ApprovalId}", TuiActivityKind.Warning);
                         AppendRuntimeEvent(_sessionId!, "approval_created", new
                         {
                             approval.ApprovalId,
@@ -541,11 +715,12 @@ internal sealed partial class TuiProgram
                             stopParentEntryId,
                             completed.StopReason);
                         AppendRuntimeEvent(_sessionId!, "turn_completed", new { completed.StopReason });
-                        AddActivity($"turn stopped: {completed.StopReason}");
+                        AddActivity($"turn stopped  {completed.StopReason}",
+                            completed.StopReason == "completed" ? TuiActivityKind.Success : TuiActivityKind.Warning);
                         break;
 
                     case AgentRuntimeError error:
-                        AddActivity($"model error: {error.Message}");
+                        AddActivity($"model error  {error.Message}", TuiActivityKind.Error);
                         AppendRuntimeEvent(_sessionId!, "model_error", new
                         {
                             error.Message,
@@ -560,6 +735,7 @@ internal sealed partial class TuiProgram
             _sendButton.Enabled = true;
             RefreshSessions();
             RefreshApprovals();
+            LoadTranscript();
         }
     }
 
@@ -581,9 +757,8 @@ internal sealed partial class TuiProgram
         }
 
         var approval = _approvals[_approvalsList.SelectedItem];
-        _diff.Text = approval.OperationType == "shell"
-            ? $"Command: {approval.Command}{Environment.NewLine}Working directory: {approval.WorkingDirectory}{Environment.NewLine}Timeout: {approval.TimeoutSeconds}"
-            : approval.Diff;
+        _diff.Text = TuiTextFormatter.FormatApprovalPreview(approval);
+        _diffMetaLabel.Text = TuiTextFormatter.FormatPreviewMeta(approval);
     }
 
     private void DecideSelectedApproval(bool approve)
@@ -599,7 +774,7 @@ internal sealed partial class TuiProgram
             ? workflow.ApprovePatch(_workspace, approval.Id)
             : workflow.Reject(_workspace, approval.Id);
 
-        AddActivity(result.Message);
+        AddActivity(result.Message, approve ? TuiActivityKind.Success : TuiActivityKind.Warning);
         RefreshApprovals();
     }
 
@@ -634,19 +809,48 @@ internal sealed partial class TuiProgram
     private void AppendTranscript(string role, string content)
     {
         var current = _transcript.Text.ToString();
-        var prefix = string.IsNullOrWhiteSpace(current) || current == "No messages yet." || current.StartsWith("No session selected.", StringComparison.Ordinal)
+        var nextBlock = TuiTextFormatter.FormatTranscriptMessage(role, content);
+        var prefix = string.IsNullOrWhiteSpace(current) ||
+            current.StartsWith("No messages yet.", StringComparison.Ordinal) ||
+            current.StartsWith("No session selected.", StringComparison.Ordinal)
             ? ""
             : current + Environment.NewLine + Environment.NewLine;
-        _transcript.Text = $"{prefix}{role}: {content}";
+        _transcript.Text = $"{prefix}{nextBlock}";
     }
 
-    private void AddActivity(string line)
+    private void AddActivity(string line, TuiActivityKind kind)
     {
-        var current = _activity.Text.ToString();
-        var next = $"[{DateTimeOffset.Now:HH:mm:ss}] {line}";
-        _activity.Text = string.IsNullOrWhiteSpace(current)
-            ? next
-            : current + Environment.NewLine + next;
+        _activityEntries.Add(new TuiActivityEntry(
+            TuiTextFormatter.FormatActivityLine(DateTimeOffset.Now, kind, line),
+            kind));
+        while (_activityEntries.Count > 200)
+        {
+            _activityEntries.RemoveAt(0);
+        }
+
+        _activityList.SetSource(_activityEntries);
+        _activityList.SelectedItem = Math.Max(0, _activityEntries.Count - 1);
+        _activityMetaLabel.Text = TuiTextFormatter.FormatActivityMeta(_activityEntries.Count);
+    }
+
+    private void UpdateApprovalPreview()
+    {
+        if (_approvals.Count == 0 || _approvalsList.SelectedItem < 0 || _approvalsList.SelectedItem >= _approvals.Count)
+        {
+            _diff.Text = "No pending approvals.";
+            _diffMetaLabel.Text = TuiTextFormatter.FormatPreviewMeta(null);
+            return;
+        }
+
+        var approval = _approvals[_approvalsList.SelectedItem];
+        _diff.Text = TuiTextFormatter.FormatApprovalPreview(approval);
+        _diffMetaLabel.Text = TuiTextFormatter.FormatPreviewMeta(approval);
+    }
+
+    private void RefreshHeaderAndMeta()
+    {
+        RefreshHeader();
+        LoadTranscript();
     }
 
     private static string SanitizeArguments(string value)

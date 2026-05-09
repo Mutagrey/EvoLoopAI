@@ -6,59 +6,86 @@ internal sealed partial class TuiProgram
     private void ShowSettings()
     {
         var config = _configurationResult.Configuration;
-        var dialog = new Dialog("Settings", 76, 20);
+        var dialog = new Dialog(" Settings ", 84, 22);
+        TuiTheme.StyleDialog(dialog);
+        dialog.ButtonAlignment = Dialog.ButtonAlignments.Right;
+
+        var title = new Label("Connection and execution defaults")
+        {
+            X = 1,
+            Y = 0,
+            Width = 76,
+            ColorScheme = TuiTheme.Brand
+        };
+        var subtitle = new Label("The agent stores endpoint, model, and policy references. API keys stay in environment variables.")
+        {
+            X = 1,
+            Y = 1,
+            Width = 76,
+            ColorScheme = TuiTheme.Muted
+        };
+
         var baseUrl = new TextField(config.ApiBaseUrl ?? "")
         {
-            X = 20,
-            Y = 1,
-            Width = 50
+            X = 22,
+            Y = 4,
+            Width = 56,
+            ColorScheme = TuiTheme.Input
         };
         var apiKeyEnv = new TextField(config.ApiKeyEnvironmentVariable ?? "")
         {
-            X = 20,
-            Y = 3,
-            Width = 50
+            X = 22,
+            Y = 6,
+            Width = 56,
+            ColorScheme = TuiTheme.Input
         };
         var model = new TextField(config.DefaultModel ?? "")
         {
-            X = 20,
-            Y = 5,
-            Width = 50
+            X = 22,
+            Y = 8,
+            Width = 56,
+            ColorScheme = TuiTheme.Input
         };
         var mode = new TextField(config.DefaultExecutionMode.ToString())
         {
-            X = 20,
-            Y = 7,
-            Width = 20
+            X = 22,
+            Y = 10,
+            Width = 24,
+            ColorScheme = TuiTheme.Input
         };
         var approval = new TextField(config.DefaultApprovalMode.ToString())
         {
-            X = 20,
-            Y = 9,
-            Width = 20
+            X = 22,
+            Y = 12,
+            Width = 24,
+            ColorScheme = TuiTheme.Input
         };
-        var warning = new Label(_configurationResult.Warning ?? "")
+        var warning = new Label(TuiTextFormatter.FormatWarningText(_configurationResult.Warning))
         {
             X = 1,
-            Y = 11,
-            Width = 70,
-            Height = 2
+            Y = 15,
+            Width = 76,
+            Height = 2,
+            ColorScheme = string.IsNullOrWhiteSpace(_configurationResult.Warning) ? TuiTheme.Muted : TuiTheme.Warning
         };
 
         dialog.Add(
-            new Label("API base URL") { X = 1, Y = 1 },
+            title,
+            subtitle,
+            new Label("API base URL") { X = 1, Y = 4, ColorScheme = TuiTheme.SectionTitle },
             baseUrl,
-            new Label("API key env var") { X = 1, Y = 3 },
+            new Label("API key env var") { X = 1, Y = 6, ColorScheme = TuiTheme.SectionTitle },
             apiKeyEnv,
-            new Label("Model") { X = 1, Y = 5 },
+            new Label("Model") { X = 1, Y = 8, ColorScheme = TuiTheme.SectionTitle },
             model,
-            new Label("Mode") { X = 1, Y = 7 },
+            new Label("Mode") { X = 1, Y = 10, ColorScheme = TuiTheme.SectionTitle },
             mode,
-            new Label("Approval") { X = 1, Y = 9 },
+            new Label("Approval") { X = 1, Y = 12, ColorScheme = TuiTheme.SectionTitle },
             approval,
             warning);
 
         var save = new Button("Save");
+        save.ColorScheme = TuiTheme.PrimaryButton;
         save.Clicked += () =>
         {
             config.ApiBaseUrl = EmptyToNull(baseUrl.Text.ToString());
@@ -82,6 +109,7 @@ internal sealed partial class TuiProgram
         dialog.AddButton(save);
 
         var cancel = new Button("Cancel");
+        cancel.ColorScheme = TuiTheme.SecondaryButton;
         cancel.Clicked += () => Application.RequestStop();
         dialog.AddButton(cancel);
         Application.Run(dialog);
