@@ -42,6 +42,11 @@ public sealed class SessionTree
     public IReadOnlyList<ChatMessage> ToMessages(string? leafEntryId)
     {
         return BuildBranch(leafEntryId)
+            .Where(entry => entry.Role
+                is SessionEntryRole.User
+                or SessionEntryRole.Assistant
+                or SessionEntryRole.Tool
+                or SessionEntryRole.System)
             .Select(entry => new ChatMessage(entry.Role, entry.Content))
             .ToArray();
     }

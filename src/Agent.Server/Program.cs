@@ -1,5 +1,4 @@
 using System.Security.Cryptography;
-using System.Text.Json;
 using Agent.Core.Approvals;
 using Agent.Core.Configuration;
 using Agent.Core.Context;
@@ -196,8 +195,8 @@ public static class AgentServerProgram
                 toolExecutor.GetToolDefinitions(),
                 workspace.RootPath);
             var activeParentEntryId = request.BranchEntryId ?? new SessionTree(sessionStore.ReadEntries(session.Id)).FindLatestLeaf();
-            var userEntryId = AppendEntry(sessionStore, session.Id, activeParentEntryId, "user", request.Message);
-            AppendMessageEvent(sessionStore, session.Id, "user", request.Message);
+            var userEntryId = AppendEntry(sessionStore, session.Id, activeParentEntryId, SessionEntryRole.User, request.Message);
+            AppendMessageEvent(sessionStore, session.Id, SessionEntryRole.User, request.Message);
 
             var runtime = new AgentRuntime(
                 new OpenAiChatCompletionsClient(new HttpClient(), configurationResult.Configuration),
@@ -269,11 +268,17 @@ public static class AgentServerProgram
 
                     case AgentTurnCompleted completed:
                         assistantText = completed.AssistantMessage;
+                        var stopParentEntryId = userEntryId;
                         if (!string.IsNullOrWhiteSpace(assistantText))
                         {
-                            AppendMessageEvent(sessionStore, session.Id, "assistant", assistantText);
-                            AppendEntry(sessionStore, session.Id, userEntryId, "assistant", assistantText);
+                            AppendMessageEvent(sessionStore, session.Id, SessionEntryRole.Assistant, assistantText);
+                            stopParentEntryId = AppendEntry(sessionStore, session.Id, userEntryId, SessionEntryRole.Assistant, assistantText);
                         }
+                        SessionEventWriter.AppendTurnStopEntry(
+                            sessionStore,
+                            session.Id,
+                            stopParentEntryId,
+                            completed.StopReason);
                         AppendRuntimeEvent(sessionStore, session.Id, "turn_completed", new
                         {
                             completed.StopReason
@@ -432,11 +437,7 @@ public static class AgentServerProgram
         string role,
         string content)
     {
-        AppendRuntimeEvent(sessionStore, sessionId, "message", new
-        {
-            role,
-            content
-        });
+        SessionEventWriter.AppendMessage(sessionStore, sessionId, role, content);
     }
 
     private static void AppendRuntimeEvent(
@@ -445,12 +446,7 @@ public static class AgentServerProgram
         string kind,
         object payload)
     {
-        sessionStore.AppendEvent(new SessionEventRecord(
-            Id: Guid.NewGuid().ToString("N"),
-            SessionId: sessionId,
-            TimestampUtc: DateTimeOffset.UtcNow,
-            Kind: kind,
-            PayloadJson: JsonSerializer.Serialize(payload)));
+        SessionEventWriter.AppendRuntimeEvent(sessionStore, sessionId, kind, payload);
     }
 
     private static string AppendEntry(
@@ -460,16 +456,7 @@ public static class AgentServerProgram
         string role,
         string content)
     {
-        var entryId = $"entry-{DateTimeOffset.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid():N}";
-        sessionStore.AppendEntry(new SessionEntryRecord(
-            EntryId: entryId,
-            ParentEntryId: parentEntryId,
-            SessionId: sessionId,
-            TimestampUtc: DateTimeOffset.UtcNow,
-            Role: role,
-            Content: content));
-
-        return entryId;
+        return SessionEventWriter.AppendEntry(sessionStore, sessionId, parentEntryId, role, content);
     }
 
     private static string NewSessionId()

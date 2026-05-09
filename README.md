@@ -50,11 +50,14 @@ Building from source requires the .NET SDK. The published `agent.exe` does not r
 
 ## Publish
 
+Recommended publish path:
+
 ```powershell
-dotnet publish src/Agent.Tui/Agent.Tui.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish/win-x64
+.\scripts\publish.ps1 -RuntimeIdentifier win-x64 -NuGetSource https://api.nuget.org/v3/index.json
+.\scripts\package.ps1 -RuntimeIdentifier win-x64
 ```
 
-The publish command produces a self-contained Windows x64 executable named `agent.exe` under `publish/win-x64/`. Running `agent.exe` with no arguments opens the TUI dashboard. Passing commands such as `chat`, `status`, `configure`, or `server` uses the command dispatcher. On a machine without the required .NET runtime packs already available, publish may require an internal/offline package source prepared by the environment.
+The publish script produces a self-contained Windows x64 executable named `agent.exe` under `publish/win-x64/`. Running `agent.exe` with no arguments opens the TUI dashboard. Passing commands such as `chat`, `status`, `configure`, or `server` uses the command dispatcher. On a machine without the required .NET runtime packs already available, publish may require an internal/offline package source prepared by the environment.
 
 Equivalent scripts:
 
@@ -77,7 +80,7 @@ scripts/package.sh win-x64
 NUGET_SOURCE=https://api.nuget.org/v3/index.json scripts/release.sh win-x64
 ```
 
-Package outputs are written to `dist/`, including `agent-win-x64.exe`, `agent-win-x64.zip`, and `agent-win-x64.sha256`. The repository keeps `agent-win-x64.zip` only, because it is below GitHub's recommended file size threshold and contains the self-contained `agent.exe`.
+Package outputs are written to `dist/`, including `agent-win-x64.exe`, `agent-win-x64.zip`, and `agent-win-x64.sha256`. The repository keeps `agent-win-x64.zip` only. The zip contains only the self-contained `agent.exe`; the direct `.exe`, checksum, and `publish/` output are local build artifacts.
 
 For user-level Windows installation and uninstall steps, see `docs/INSTALL.md`.
 

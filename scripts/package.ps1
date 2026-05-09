@@ -21,7 +21,7 @@ if (-not (Test-Path $binary)) {
 
 New-Item -ItemType Directory -Force -Path $distDirectory | Out-Null
 Copy-Item -Force -Path $binary -Destination $binaryCopy
-Compress-Archive -Path (Join-Path $publishDirectory "*") -DestinationPath $archive -Force
+Compress-Archive -Path $binary -DestinationPath $archive -Force
 $checksum = Join-Path $distDirectory "agent-$RuntimeIdentifier.sha256"
 Get-FileHash -Algorithm SHA256 $binaryCopy, $archive |
     ForEach-Object { "$($_.Hash.ToLowerInvariant())  $(Split-Path $_.Path -Leaf)" } |

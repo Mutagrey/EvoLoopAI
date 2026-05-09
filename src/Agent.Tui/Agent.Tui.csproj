@@ -5,9 +5,9 @@
     <SuppressTfmSupportBuildWarnings>true</SuppressTfmSupportBuildWarnings>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="..\Agent.Cli\Agent.Cli.csproj" />
+    <ProjectReference Include="..\Agent.Cli\Agent.Cli.csproj" GlobalPropertiesToRemove="SelfContained;PublishSingleFile;PublishTrimmed;PublishReadyToRun" />
     <ProjectReference Include="..\Agent.Core\Agent.Core.csproj" />
-    <ProjectReference Include="..\Agent.Server\Agent.Server.csproj" />
+    <ProjectReference Include="..\Agent.Server\Agent.Server.csproj" GlobalPropertiesToRemove="SelfContained;PublishSingleFile;PublishTrimmed;PublishReadyToRun" />
     <ProjectReference Include="..\Agent.Storage\Agent.Storage.csproj" />
     <ProjectReference Include="..\Agent.Tools\Agent.Tools.csproj" />
   </ItemGroup>

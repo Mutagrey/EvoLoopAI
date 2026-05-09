@@ -27,7 +27,8 @@ fi
 
 mkdir -p "$DIST_DIR"
 cp "$BINARY" "$BINARY_COPY"
-(cd "$PUBLISH_DIR" && zip -qr "$ARCHIVE" .)
+rm -f "$ARCHIVE"
+(cd "$PUBLISH_DIR" && zip -q "$ARCHIVE" "$(basename "$BINARY")")
 if command -v shasum >/dev/null 2>&1; then
   (cd "$DIST_DIR" && shasum -a 256 "$(basename "$BINARY_COPY")" "$(basename "$ARCHIVE")" > "agent-$RID.sha256")
 fi

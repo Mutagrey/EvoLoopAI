@@ -6,5 +6,5 @@ RID=${1:-win-x64}
 
 "$SCRIPT_DIR/build.sh"
 "$SCRIPT_DIR/test.sh"
-"$SCRIPT_DIR/publish.sh" "$RID"
+NUGET_SOURCE="${NUGET_SOURCE:-}" "$SCRIPT_DIR/publish.sh" "$RID"
 "$SCRIPT_DIR/package.sh" "$RID"

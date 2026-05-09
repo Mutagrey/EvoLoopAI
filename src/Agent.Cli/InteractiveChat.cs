@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Agent.Core.Configuration;
 using Agent.Core.Context;
 using Agent.Core.Models;
@@ -112,8 +111,8 @@ public sealed class InteractiveChat
                 continue;
             }
 
-            AppendMessageEvent(sessionStore, state.SessionId, "user", line);
-            var userEntryId = AppendEntry(sessionStore, state.SessionId, state.ActiveParentEntryId, "user", line);
+            AppendMessageEvent(sessionStore, state.SessionId, SessionEntryRole.User, line);
+            var userEntryId = AppendEntry(sessionStore, state.SessionId, state.ActiveParentEntryId, SessionEntryRole.User, line);
 
             var assistantText = "";
             var runtime = new AgentRuntime(
@@ -185,13 +184,19 @@ public sealed class InteractiveChat
                     case AgentTurnCompleted completed:
                         _output.WriteLine();
                         assistantText = completed.AssistantMessage;
+                        var stopParentEntryId = userEntryId;
                         if (!string.IsNullOrWhiteSpace(assistantText))
                         {
-                            history.Add(new ChatMessage("user", line));
-                            history.Add(new ChatMessage("assistant", assistantText));
-                            AppendMessageEvent(sessionStore, state.SessionId, "assistant", assistantText);
-                            state.ActiveParentEntryId = AppendEntry(sessionStore, state.SessionId, userEntryId, "assistant", assistantText);
+                            history.Add(new ChatMessage(SessionEntryRole.User, line));
+                            history.Add(new ChatMessage(SessionEntryRole.Assistant, assistantText));
+                            AppendMessageEvent(sessionStore, state.SessionId, SessionEntryRole.Assistant, assistantText);
+                            stopParentEntryId = AppendEntry(sessionStore, state.SessionId, userEntryId, SessionEntryRole.Assistant, assistantText);
                         }
+                        state.ActiveParentEntryId = SessionEventWriter.AppendTurnStopEntry(
+                            sessionStore,
+                            state.SessionId,
+                            stopParentEntryId,
+                            completed.StopReason);
                         AppendRuntimeEvent(sessionStore, state.SessionId, "turn_completed", new
                         {
                             completed.StopReason
@@ -576,18 +581,7 @@ public sealed class InteractiveChat
         string role,
         string content)
     {
-        var payload = JsonSerializer.Serialize(new
-        {
-            role,
-            content
-        });
-
-        sessionStore.AppendEvent(new SessionEventRecord(
-            Id: Guid.NewGuid().ToString("N"),
-            SessionId: sessionId,
-            TimestampUtc: DateTimeOffset.UtcNow,
-            Kind: "message",
-            PayloadJson: payload));
+        SessionEventWriter.AppendMessage(sessionStore, sessionId, role, content);
     }
 
     private static string AppendEntry(
@@ -597,16 +591,7 @@ public sealed class InteractiveChat
         string role,
         string content)
     {
-        var entryId = $"entry-{DateTimeOffset.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid():N}";
-        sessionStore.AppendEntry(new SessionEntryRecord(
-            EntryId: entryId,
-            ParentEntryId: parentEntryId,
-            SessionId: sessionId,
-            TimestampUtc: DateTimeOffset.UtcNow,
-            Role: role,
-            Content: content));
-
-        return entryId;
+        return SessionEventWriter.AppendEntry(sessionStore, sessionId, parentEntryId, role, content);
     }
 
     private static string NewSessionId()
@@ -620,18 +605,11 @@ public sealed class InteractiveChat
         string message,
         int? statusCode)
     {
-        var payload = JsonSerializer.Serialize(new
+        SessionEventWriter.AppendRuntimeEvent(sessionStore, sessionId, "model_error", new
         {
             message,
             statusCode
         });
-
-        sessionStore.AppendEvent(new SessionEventRecord(
-            Id: Guid.NewGuid().ToString("N"),
-            SessionId: sessionId,
-            TimestampUtc: DateTimeOffset.UtcNow,
-            Kind: "model_error",
-            PayloadJson: payload));
     }
 
     private static void AppendRuntimeEvent(
@@ -640,12 +618,7 @@ public sealed class InteractiveChat
         string kind,
         object payload)
     {
-        sessionStore.AppendEvent(new SessionEventRecord(
-            Id: Guid.NewGuid().ToString("N"),
-            SessionId: sessionId,
-            TimestampUtc: DateTimeOffset.UtcNow,
-            Kind: kind,
-            PayloadJson: JsonSerializer.Serialize(payload)));
+        SessionEventWriter.AppendRuntimeEvent(sessionStore, sessionId, kind, payload);
     }
 
     private sealed class ChatState

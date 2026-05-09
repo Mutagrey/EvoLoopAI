@@ -20,6 +20,8 @@ set -- dotnet publish "$ROOT_DIR/src/Agent.Tui/Agent.Tui.csproj" \
   -p:PublishSingleFile=true \
   -p:PublishTrimmed=false \
   -p:PublishReadyToRun=false \
+  -p:ValidateExecutableReferencesMatchSelfContained=false \
+  -p:NoWarn=NETSDK1179 \
   -o "$OUTPUT"
 
 if [ -n "$NUGET_SOURCE" ]; then

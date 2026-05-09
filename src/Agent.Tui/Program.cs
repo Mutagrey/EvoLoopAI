@@ -15,7 +15,6 @@ using Agent.Storage.Resources;
 using Agent.Storage.Sessions;
 using Agent.Tools;
 using Agent.Tools.Approvals;
-using System.Text.Json;
 using Terminal.Gui;
 
 if (args.Length > 0 && !string.Equals(args[0], "tui", StringComparison.OrdinalIgnoreCase))
@@ -30,7 +29,7 @@ if (args.Length > 0 && !string.Equals(args[0], "tui", StringComparison.OrdinalIg
 
 return await TuiProgram.RunAsync(args.Skip(args.Length > 0 ? 1 : 0).ToArray());
 
-internal sealed class TuiProgram
+internal sealed partial class TuiProgram
 {
     private readonly AppDataPaths _paths;
     private readonly JsonConfigurationStore _configurationStore = new();
@@ -446,8 +445,8 @@ internal sealed class TuiProgram
         _message.Text = "";
         _sendButton.Enabled = false;
         AppendTranscript("user", text);
-        AppendMessageEvent(_sessionId!, "user", text);
-        var userEntryId = AppendEntry(_sessionId!, _activeParentEntryId, "user", text);
+        AppendMessageEvent(_sessionId!, SessionEntryRole.User, text);
+        var userEntryId = AppendEntry(_sessionId!, _activeParentEntryId, SessionEntryRole.User, text);
 
         var runtime = new AgentRuntime(
             new OpenAiChatCompletionsClient(new HttpClient(), config),
@@ -523,18 +522,24 @@ internal sealed class TuiProgram
                         assistantText = string.IsNullOrEmpty(completed.AssistantMessage)
                             ? assistantText
                             : completed.AssistantMessage;
+                        var stopParentEntryId = userEntryId;
                         if (!string.IsNullOrWhiteSpace(assistantText))
                         {
                             AppendTranscript("assistant", assistantText);
-                            _history.Add(new ChatMessage("user", text));
-                            _history.Add(new ChatMessage("assistant", assistantText));
-                            AppendMessageEvent(_sessionId!, "assistant", assistantText);
-                            _activeParentEntryId = AppendEntry(_sessionId!, userEntryId, "assistant", assistantText);
+                            _history.Add(new ChatMessage(SessionEntryRole.User, text));
+                            _history.Add(new ChatMessage(SessionEntryRole.Assistant, assistantText));
+                            AppendMessageEvent(_sessionId!, SessionEntryRole.Assistant, assistantText);
+                            stopParentEntryId = AppendEntry(_sessionId!, userEntryId, SessionEntryRole.Assistant, assistantText);
                         }
                         else
                         {
                             AppendTranscript("assistant", $"[{completed.StopReason}]");
                         }
+                        _activeParentEntryId = SessionEventWriter.AppendTurnStopEntry(
+                            _sessionStore,
+                            _sessionId!,
+                            stopParentEntryId,
+                            completed.StopReason);
                         AppendRuntimeEvent(_sessionId!, "turn_completed", new { completed.StopReason });
                         AddActivity($"turn stopped: {completed.StopReason}");
                         break;
@@ -598,88 +603,6 @@ internal sealed class TuiProgram
         RefreshApprovals();
     }
 
-    private void ShowSettings()
-    {
-        var config = _configurationResult.Configuration;
-        var dialog = new Dialog("Settings", 76, 20);
-        var baseUrl = new TextField(config.ApiBaseUrl ?? "")
-        {
-            X = 20,
-            Y = 1,
-            Width = 50
-        };
-        var apiKeyEnv = new TextField(config.ApiKeyEnvironmentVariable ?? "")
-        {
-            X = 20,
-            Y = 3,
-            Width = 50
-        };
-        var model = new TextField(config.DefaultModel ?? "")
-        {
-            X = 20,
-            Y = 5,
-            Width = 50
-        };
-        var mode = new TextField(config.DefaultExecutionMode.ToString())
-        {
-            X = 20,
-            Y = 7,
-            Width = 20
-        };
-        var approval = new TextField(config.DefaultApprovalMode.ToString())
-        {
-            X = 20,
-            Y = 9,
-            Width = 20
-        };
-        var warning = new Label(_configurationResult.Warning ?? "")
-        {
-            X = 1,
-            Y = 11,
-            Width = 70,
-            Height = 2
-        };
-        dialog.Add(
-            new Label("API base URL") { X = 1, Y = 1 },
-            baseUrl,
-            new Label("API key env var") { X = 1, Y = 3 },
-            apiKeyEnv,
-            new Label("Model") { X = 1, Y = 5 },
-            model,
-            new Label("Mode") { X = 1, Y = 7 },
-            mode,
-            new Label("Approval") { X = 1, Y = 9 },
-            approval,
-            warning);
-        var save = new Button("Save");
-        save.Clicked += () =>
-        {
-            config.ApiBaseUrl = EmptyToNull(baseUrl.Text.ToString());
-            config.ApiKeyEnvironmentVariable = EmptyToNull(apiKeyEnv.Text.ToString());
-            config.DefaultModel = EmptyToNull(model.Text.ToString());
-            if (Enum.TryParse<ExecutionMode>(mode.Text.ToString(), ignoreCase: true, out var parsedMode))
-            {
-                config.DefaultExecutionMode = parsedMode;
-            }
-
-            if (Enum.TryParse<ApprovalMode>(approval.Text.ToString(), ignoreCase: true, out var parsedApproval))
-            {
-                config.DefaultApprovalMode = parsedApproval;
-            }
-
-            _configurationStore.Save(_paths, config);
-            _configurationResult = _configurationStore.Load(_paths);
-            RefreshHeader();
-            Application.RequestStop();
-        };
-        dialog.AddButton(save);
-
-        var cancel = new Button("Cancel");
-        cancel.Clicked += () => Application.RequestStop();
-        dialog.AddButton(cancel);
-        Application.Run(dialog);
-    }
-
     private void AddSystemPrompt()
     {
         var toolDefinitions = CreateToolExecutor(_sessionId).GetToolDefinitions();
@@ -691,7 +614,7 @@ internal sealed class TuiProgram
 
         if (!string.IsNullOrWhiteSpace(systemPrompt))
         {
-            _history.Add(new ChatMessage("system", systemPrompt));
+            _history.Add(new ChatMessage(SessionEntryRole.System, systemPrompt));
         }
     }
 
@@ -706,20 +629,6 @@ internal sealed class TuiProgram
             config.DefaultExecutionMode,
             config.DefaultApprovalMode,
             sessionId);
-    }
-
-    private void RememberWorkspace(string workspaceRoot)
-    {
-        var config = _configurationResult.Configuration;
-        config.RecentWorkspaces.RemoveAll(path => string.Equals(path, workspaceRoot, StringComparison.Ordinal));
-        config.RecentWorkspaces.Insert(0, workspaceRoot);
-        while (config.RecentWorkspaces.Count > 10)
-        {
-            config.RecentWorkspaces.RemoveAt(config.RecentWorkspaces.Count - 1);
-        }
-
-        _configurationStore.Save(_paths, config);
-        _configurationResult = _configurationStore.Load(_paths);
     }
 
     private void AppendTranscript(string role, string content)
@@ -740,54 +649,6 @@ internal sealed class TuiProgram
             : current + Environment.NewLine + next;
     }
 
-    private void AppendMessageEvent(string sessionId, string role, string content)
-    {
-        AppendRuntimeEvent(sessionId, "message", new
-        {
-            role,
-            content
-        });
-    }
-
-    private string AppendEntry(string sessionId, string? parentEntryId, string role, string content)
-    {
-        var entryId = $"entry-{DateTimeOffset.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid():N}";
-        _sessionStore.AppendEntry(new SessionEntryRecord(
-            entryId,
-            parentEntryId,
-            sessionId,
-            DateTimeOffset.UtcNow,
-            role,
-            content));
-        return entryId;
-    }
-
-    private void AppendRuntimeEvent(string sessionId, string kind, object payload)
-    {
-        _sessionStore.AppendEvent(new SessionEventRecord(
-            Guid.NewGuid().ToString("N"),
-            sessionId,
-            DateTimeOffset.UtcNow,
-            kind,
-            JsonSerializer.Serialize(payload)));
-    }
-
-    private static (string Role, string Content)? TryReadMessage(SessionEventRecord sessionEvent)
-    {
-        try
-        {
-            using var document = JsonDocument.Parse(sessionEvent.PayloadJson);
-            var root = document.RootElement;
-            return (
-                root.GetProperty("role").GetString() ?? "",
-                root.GetProperty("content").GetString() ?? "");
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
-
     private static string SanitizeArguments(string value)
     {
         if (value.Length <= 160)
@@ -796,21 +657,6 @@ internal sealed class TuiProgram
         }
 
         return value[..160] + "...";
-    }
-
-    private static string ShortId(string value)
-    {
-        return value.Length <= 18 ? value : value[..18];
-    }
-
-    private static string NewSessionId()
-    {
-        return $"session-{DateTimeOffset.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid():N}";
-    }
-
-    private static string? EmptyToNull(string? value)
-    {
-        return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     }
 
     private static string? ReadOption(string[] args, string name)

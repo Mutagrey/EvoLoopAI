@@ -122,6 +122,8 @@ await VerifyModelHttpError(failures);
 await VerifyModelCancellation(failures);
 await VerifyAgentRuntime(failures);
 await VerifyAgentRuntimeToolExecution(failures);
+await VerifyAgentRuntimeWaitingApproval(failures);
+VerifyAgentRuntimeOptions(failures);
 VerifyToolPolicy(failures);
 VerifyReadOnlyFileTools(failures);
 VerifyWorkspacePathPolicyHardening(failures);
@@ -309,6 +311,45 @@ static async Task VerifyAgentRuntimeToolExecution(List<string> failures)
     if (!events.OfType<AgentToolLoopIteration>().Any(iteration => iteration.MaxToolTurns == 32))
     {
         failures.Add("Agent runtime should emit tool-loop iteration events with the configured budget.");
+    }
+}
+
+static async Task VerifyAgentRuntimeWaitingApproval(List<string> failures)
+{
+    var runtime = new AgentRuntime(new PendingApprovalModelClient(), "test-model", new PendingApprovalToolExecutor());
+    var events = new List<AgentRuntimeEvent>();
+
+    await foreach (var runtimeEvent in runtime.RunTurnAsync(Array.Empty<ChatMessage>(), "Edit a file", CancellationToken.None))
+    {
+        events.Add(runtimeEvent);
+    }
+
+    var approval = events.OfType<AgentApprovalCreated>().SingleOrDefault();
+    var completed = events.OfType<AgentTurnCompleted>().SingleOrDefault();
+
+    if (approval?.ApprovalId != "approval-1")
+    {
+        failures.Add("Agent runtime should emit approval-created events for pending approval tool results.");
+    }
+
+    if (completed?.StopReason != AgentStopReason.WaitingApproval)
+    {
+        failures.Add("Agent runtime should stop with waiting_approval when a tool creates a pending approval.");
+    }
+
+    if (events.OfType<AgentToolLoopIteration>().Count() != 1)
+    {
+        failures.Add("Agent runtime should not continue tool-loop turns after a pending approval.");
+    }
+}
+
+static void VerifyAgentRuntimeOptions(List<string> failures)
+{
+    if (AgentRuntimeOptions.ForMode(ExecutionMode.Run).MaxToolTurns != 32
+        || AgentRuntimeOptions.ForMode(ExecutionMode.Plan).MaxToolTurns != 16
+        || AgentRuntimeOptions.ForMode(ExecutionMode.Review).MaxToolTurns != 24)
+    {
+        failures.Add("AgentRuntimeOptions should map execution modes to expected tool-loop budgets.");
     }
 }
 
@@ -768,10 +809,11 @@ static void VerifySessionTree(List<string> failures)
         Title: "tree");
     store.AppendSession(session);
 
-    store.AppendEntry(new SessionEntryRecord("u1", null, session.Id, DateTimeOffset.UtcNow, "user", "one"));
-    store.AppendEntry(new SessionEntryRecord("a1", "u1", session.Id, DateTimeOffset.UtcNow, "assistant", "two"));
-    store.AppendEntry(new SessionEntryRecord("u2", "a1", session.Id, DateTimeOffset.UtcNow, "user", "three"));
-    store.AppendEntry(new SessionEntryRecord("branch", "u1", session.Id, DateTimeOffset.UtcNow, "user", "branch"));
+    store.AppendEntry(new SessionEntryRecord("u1", null, session.Id, DateTimeOffset.UtcNow, SessionEntryRole.User, "one"));
+    store.AppendEntry(new SessionEntryRecord("a1", "u1", session.Id, DateTimeOffset.UtcNow, SessionEntryRole.Assistant, "two"));
+    store.AppendEntry(new SessionEntryRecord("stop1", "a1", session.Id, DateTimeOffset.UtcNow, SessionEntryRole.Event, "turn stopped: completed"));
+    store.AppendEntry(new SessionEntryRecord("u2", "stop1", session.Id, DateTimeOffset.UtcNow, SessionEntryRole.User, "three"));
+    store.AppendEntry(new SessionEntryRecord("branch", "u1", session.Id, DateTimeOffset.UtcNow, SessionEntryRole.User, "branch"));
 
     var entries = store.ReadEntries(session.Id);
     var tree = new SessionTree(entries);
@@ -783,9 +825,15 @@ static void VerifySessionTree(List<string> failures)
         failures.Add("Session store should read session records by id.");
     }
 
-    if (main.Select(entry => entry.EntryId).SequenceEqual(new[] { "u1", "a1", "u2" }) == false)
+    if (main.Select(entry => entry.EntryId).SequenceEqual(new[] { "u1", "a1", "stop1", "u2" }) == false)
     {
         failures.Add("SessionTree should reconstruct parent entry chains.");
+    }
+
+    var messages = tree.ToMessages("u2");
+    if (messages.Count != 3 || messages[0].Content != "one" || messages[1].Content != "two" || messages[2].Content != "three")
+    {
+        failures.Add("SessionTree should skip non-model event entries when rebuilding model context.");
     }
 
     if (branch.Count != 2 || branch[0].Content != "one" || branch[1].Content != "branch")
@@ -981,6 +1029,18 @@ internal sealed class ToolCallingModelClient : IModelClient
     }
 }
 
+internal sealed class PendingApprovalModelClient : IModelClient
+{
+    public async IAsyncEnumerable<ModelStreamEvent> StreamChatAsync(
+        ChatCompletionRequest request,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await Task.Yield();
+        yield return new ModelToolCallDelta(0, "call_approval", "write_file", "{\"path\":\"README.md\",\"content\":\"updated\"}");
+        yield return new ModelCompleted();
+    }
+}
+
 internal sealed class FakeToolExecutor : IAgentToolExecutor
 {
     public IReadOnlyList<AgentToolDefinition> GetToolDefinitions()
@@ -1006,6 +1066,36 @@ internal sealed class FakeToolExecutor : IAgentToolExecutor
         {
             path = "README.md",
             content = "ok"
+        }));
+    }
+}
+
+internal sealed class PendingApprovalToolExecutor : IAgentToolExecutor
+{
+    public IReadOnlyList<AgentToolDefinition> GetToolDefinitions()
+    {
+        return new[]
+        {
+            new AgentToolDefinition(
+                "write_file",
+                "Write a file.",
+                new Dictionary<string, AgentToolParameter>
+                {
+                    ["path"] = new("string", "Path to write."),
+                    ["content"] = new("string", "Full file content.")
+                },
+                new[] { "path", "content" })
+        };
+    }
+
+    public Task<AgentToolExecutionResult> ExecuteAsync(
+        AgentToolInvocation invocation,
+        CancellationToken cancellationToken)
+    {
+        return Task.FromResult(AgentToolExecutionResult.FromObject(new
+        {
+            status = "pending_approval",
+            approvalId = "approval-1"
         }));
     }
 }

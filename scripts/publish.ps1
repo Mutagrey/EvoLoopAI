@@ -23,6 +23,8 @@ $args = @(
     "-p:PublishSingleFile=true",
     "-p:PublishTrimmed=false",
     "-p:PublishReadyToRun=false",
+    "-p:ValidateExecutableReferencesMatchSelfContained=false",
+    "-p:NoWarn=NETSDK1179",
     "-o", $output
 )
 

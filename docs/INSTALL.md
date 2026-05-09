@@ -9,10 +9,11 @@ The installed `agent.exe` is self-contained. It opens the TUI dashboard when run
 From the repository root:
 
 ```powershell
-dotnet publish src/Agent.Tui/Agent.Tui.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish/win-x64
+.\scripts\publish.ps1 -RuntimeIdentifier win-x64 -NuGetSource https://api.nuget.org/v3/index.json
+.\scripts\package.ps1 -RuntimeIdentifier win-x64
 ```
 
-This writes `agent.exe` to `publish/win-x64/`.
+This writes `agent.exe` to `publish/win-x64/` and `agent-win-x64.zip` to `dist/`.
 
 If the machine does not already have the required .NET runtime packs, the publish step needs an approved internal or offline package source.
 
@@ -43,7 +44,7 @@ The packaged files are written under `dist/`:
 - `agent-win-x64.zip`
 - `agent-win-x64.sha256`
 
-Only `agent-win-x64.zip` is intended to be committed to the repository. It contains the self-contained `agent.exe`; the direct `.exe`, checksum, and `publish/` output are local build artifacts.
+Only `agent-win-x64.zip` is intended to be committed to the repository. It contains only the self-contained `agent.exe`; the direct `.exe`, checksum, and `publish/` output are local build artifacts.
 
 ## Install For Current User
 

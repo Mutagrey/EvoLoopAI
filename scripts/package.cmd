@@ -18,9 +18,8 @@ if not exist "%BINARY%" (
 )
 if not exist "%DIST_DIR%" mkdir "%DIST_DIR%"
 copy /Y "%BINARY%" "%BINARY_COPY%" >nul
-powershell -NoProfile -ExecutionPolicy Bypass -Command "Compress-Archive -Path '%PUBLISH_DIR%\*' -DestinationPath '%ARCHIVE%' -Force"
-certutil -hashfile "%BINARY_COPY%" SHA256 > "%DIST_DIR%\agent-%RID%.sha256"
-certutil -hashfile "%ARCHIVE%" SHA256 >> "%DIST_DIR%\agent-%RID%.sha256"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Compress-Archive -Path '%BINARY%' -DestinationPath '%ARCHIVE%' -Force"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-FileHash -Algorithm SHA256 '%BINARY_COPY%', '%ARCHIVE%' | ForEach-Object { ($_.Hash.ToLowerInvariant() + '  ' + (Split-Path $_.Path -Leaf)) } | Set-Content -Encoding ASCII '%DIST_DIR%\agent-%RID%.sha256'"
 echo %BINARY_COPY%
 echo %ARCHIVE%
 exit /b %ERRORLEVEL%
