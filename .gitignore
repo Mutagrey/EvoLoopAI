@@ -4,5 +4,9 @@ obj/
 .vscode/
 TestResults/
 .local-agent/
+publish/
+dist/*.exe
+dist/*.sha256
+dist/agent-*/
 *.user
 *.suo

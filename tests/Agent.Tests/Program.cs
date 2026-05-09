@@ -124,12 +124,14 @@ await VerifyAgentRuntime(failures);
 await VerifyAgentRuntimeToolExecution(failures);
 VerifyToolPolicy(failures);
 VerifyReadOnlyFileTools(failures);
+VerifyWorkspacePathPolicyHardening(failures);
 VerifyPatchProposalWorkflow(failures);
 VerifyApprovalGates(failures);
 await VerifyWorkspaceToolExecutor(failures);
 VerifyResourceLoading(failures);
 VerifySessionTree(failures);
 VerifyLocalhostBinding(failures);
+VerifyLocalServerTokenValidator(failures);
 VerifyBundledToolResolver(failures);
 
 if (failures.Count == 0)
@@ -445,6 +447,40 @@ static void VerifyPatchProposalWorkflow(List<string> failures)
     if (denied.Success)
     {
         failures.Add("Patch proposal should deny targets outside workspace.");
+    }
+}
+
+static void VerifyWorkspacePathPolicyHardening(List<string> failures)
+{
+    var root = Path.Combine(Path.GetTempPath(), "LocalCodingAgent.PathPolicy", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root);
+    Directory.CreateDirectory(Path.Combine(root, "folder"));
+    File.WriteAllText(Path.Combine(root, "note.txt"), "ok");
+
+    var workspace = WorkspaceSelector.Select(root);
+    var policy = new WorkspacePathPolicy(workspace);
+    var unsafePaths = new[]
+    {
+        @"\\?\C:\temp\note.txt",
+        @"\\.\C:\temp\note.txt",
+        @"\\server\share\note.txt",
+        "C:relative.txt",
+        "note.txt:secret",
+        "CON",
+        "folder/NUL.txt"
+    };
+
+    foreach (var unsafePath in unsafePaths)
+    {
+        if (policy.ResolveWritableFileTarget(unsafePath).IsAllowed)
+        {
+            failures.Add($"WorkspacePathPolicy should reject unsafe path syntax for writes: {unsafePath}");
+        }
+    }
+
+    if (policy.ResolveExistingPath(@"\\server\share\note.txt", allowFile: true, allowDirectory: false).IsAllowed)
+    {
+        failures.Add("WorkspacePathPolicy should reject UNC path syntax for reads.");
     }
 }
 
@@ -767,6 +803,29 @@ static void VerifyLocalhostBinding(List<string> failures)
     if (LocalhostBinding.TryParse("http://example.com:5057", out _, out _))
     {
         failures.Add("Server binding should reject non-loopback hostnames.");
+    }
+}
+
+static void VerifyLocalServerTokenValidator(List<string> failures)
+{
+    const string token = "0123456789abcdef";
+
+    if (!LocalServerTokenValidator.IsValid(token, null, token))
+    {
+        failures.Add("LocalServerTokenValidator should accept X-Local-Agent-Token.");
+    }
+
+    if (!LocalServerTokenValidator.IsValid(null, $"Bearer {token}", token))
+    {
+        failures.Add("LocalServerTokenValidator should accept Authorization bearer token.");
+    }
+
+    if (LocalServerTokenValidator.IsValid("wrong", null, token)
+        || LocalServerTokenValidator.IsValid(null, "Bearer wrong", token)
+        || LocalServerTokenValidator.IsValid(null, null, token)
+        || LocalServerTokenValidator.IsValid(token, null, ""))
+    {
+        failures.Add("LocalServerTokenValidator should reject missing, wrong, or empty expected tokens.");
     }
 }
 

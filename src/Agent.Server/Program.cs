@@ -447,15 +447,9 @@ public static class AgentServerProgram
 
     private static bool HasValidToken(HttpContext context, string token)
     {
-        if (context.Request.Headers.TryGetValue("X-Local-Agent-Token", out var header)
-            && string.Equals(header.ToString(), token, StringComparison.Ordinal))
-        {
-            return true;
-        }
-
+        context.Request.Headers.TryGetValue("X-Local-Agent-Token", out var header);
         var authorization = context.Request.Headers.Authorization.ToString();
-        return authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(authorization["Bearer ".Length..], token, StringComparison.Ordinal);
+        return LocalServerTokenValidator.IsValid(header.ToString(), authorization, token);
     }
 
     private static string CreateToken()

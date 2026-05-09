@@ -1,8 +1,8 @@
 # Local Coding Agent
 
-Minimal .NET solution skeleton for a CLI-first, local-first coding agent inspired by Pi's architecture.
+.NET CLI-first, local-first coding agent inspired by Pi's architecture.
 
-This phase intentionally includes no model calls, no tools, no patching workflow, no ASP.NET server, and no web UI.
+The current implementation covers the CLI MVP through branchable sessions and approval-gated workspace tools. It also includes an early localhost server and static web UI layer over the same storage/runtime concepts.
 
 ## Requirements
 
@@ -16,6 +16,7 @@ This phase intentionally includes no model calls, no tools, no patching workflow
 - `src/Agent.Storage`: local configuration and append-only JSONL storage
 - `src/Agent.Tools`: workspace-safe read-only file tools
 - `src/Agent.Cli`: basic command-line entry point
+- `src/Agent.Server`: loopback-only localhost API and static web UI
 - `tests/Agent.Tests`: dependency-free smoke checks for the skeleton
 - `docs`: migration blueprint and implementation plan
 
@@ -27,10 +28,63 @@ dotnet build Agent.sln
 
 The repository includes `NuGet.config` with package sources cleared because Phase 1 has no external dependencies.
 
+Equivalent scripts:
+
+```powershell
+.\scripts\build.ps1
+.\scripts\test.ps1
+```
+
+```cmd
+scripts\build.cmd
+scripts\test.cmd
+```
+
+```sh
+scripts/build.sh
+scripts/test.sh
+```
+
+Building from source requires the .NET SDK. The published `agent.exe` does not require dotnet on the target machine.
+
+## Publish
+
+```powershell
+dotnet publish src/Agent.Cli/Agent.Cli.csproj /p:PublishProfile=win-x64-self-contained
+```
+
+The publish profile produces a self-contained Windows x64 CLI executable named `agent.exe` under `publish/win-x64/`. On a machine without the required .NET runtime packs already available, this command may require an internal/offline package source prepared by the environment.
+
+Equivalent scripts:
+
+```powershell
+.\scripts\publish.ps1 -RuntimeIdentifier win-x64 -NuGetSource https://api.nuget.org/v3/index.json
+.\scripts\package.ps1 -RuntimeIdentifier win-x64
+.\scripts\release.ps1 -RuntimeIdentifier win-x64 -NuGetSource https://api.nuget.org/v3/index.json
+```
+
+```cmd
+set NUGET_SOURCE=https://api.nuget.org/v3/index.json
+scripts\publish.cmd win-x64
+scripts\package.cmd win-x64
+scripts\release.cmd win-x64
+```
+
+```sh
+NUGET_SOURCE=https://api.nuget.org/v3/index.json scripts/publish.sh win-x64
+scripts/package.sh win-x64
+NUGET_SOURCE=https://api.nuget.org/v3/index.json scripts/release.sh win-x64
+```
+
+Package outputs are written to `dist/`, including `agent-win-x64.exe`, `agent-win-x64.zip`, and `agent-win-x64.sha256`. The repository keeps `agent-win-x64.zip` only, because it is below GitHub's recommended file size threshold and contains the self-contained `agent.exe`.
+
+For user-level Windows installation and uninstall steps, see `docs/INSTALL.md`.
+
 ## Run
 
 ```powershell
 dotnet run --project src/Agent.Cli -- --help
+dotnet run --project src/Agent.Cli -- version
 dotnet run --project src/Agent.Cli -- status
 dotnet run --project src/Agent.Cli -- configure --init
 dotnet run --project src/Agent.Cli -- configure --api-base-url https://api.example.com/v1 --api-key-env LOCAL_AGENT_API_KEY --model corporate-model
@@ -42,7 +96,10 @@ dotnet run --project src/Agent.Cli -- propose-patch --workspace . --path README.
 dotnet run --project src/Agent.Cli -- diff --workspace .
 dotnet run --project src/Agent.Cli -- approve <id> --workspace .
 dotnet run --project src/Agent.Cli -- reject <id> --workspace .
+dotnet run --project src/Agent.Server -- --workspace <absolute-workspace-path> --listen http://127.0.0.1:5057
 ```
+
+`scripts/run.*` first tries the published self-contained binary, so it works without dotnet after publishing. If no published binary exists, it falls back to `dotnet run` for development.
 
 `chat` starts an interactive CLI session with `/help`, `/status`, and `/quit`. It streams assistant text from the configured OpenAI-compatible `/v1/chat/completions` endpoint and records session events as local JSONL. It does not execute tools or modify files. `configure --init` writes a default local JSON config file. Model configuration stores the API base URL, API-key environment variable name, and default model; it does not store API keys.
 
@@ -55,6 +112,8 @@ Phase 7 includes explicit approval gates. `approve <id>` revalidates the workspa
 Phase 8 includes AGENTS.md and lightweight resource loading. The agent loads app-data `AGENTS.md` first, then workspace-root `AGENTS.md`. Skills are loaded from `<app-data>/skills` and `<workspace>/.agent/skills`; prompts are loaded from `<app-data>/prompts` and `<workspace>/.agent/prompts`. In chat, use `/skills`, `/skill <name>`, `/prompts`, and `/prompt <name> key=value`.
 
 Phase 9 includes branchable session storage. User and assistant messages are appended as entries with `entryId` and `parentEntryId`, allowing context reconstruction from any branch point. Use `sessions`, `resume <sessionId>`, `chat --resume <sessionId>`, `chat --branch <entryId>`, and chat slash commands `/sessions`, `/new`, `/resume <id>`, `/branch <entryId>`.
+
+The server is loopback-only and prints a per-run API token. API requests must pass the token through `X-Local-Agent-Token` or `Authorization: Bearer <token>`. The static UI is served by `Agent.Server`; the CLI remains the primary MVP surface.
 
 Local app data paths are resolved through .NET runtime APIs so they map to `%LOCALAPPDATA%\LocalCodingAgent` on Windows and the platform-local equivalent on macOS/Linux.
 

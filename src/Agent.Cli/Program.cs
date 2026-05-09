@@ -8,6 +8,7 @@ using Agent.Storage.Audit;
 using Agent.Storage.Configuration;
 using Agent.Storage.Sessions;
 using Agent.Tools.Patches;
+using System.Reflection;
 
 var exitCode = await CliProgram.RunAsync(args, Console.In, Console.Out, Console.Error);
 return exitCode;
@@ -50,6 +51,7 @@ internal static class CliProgram
             "diff" => ShowDiff(args.Skip(1).ToArray(), paths, output, error),
             "approve" => Approve(args.Skip(1).ToArray(), paths, output, error),
             "reject" => Reject(args.Skip(1).ToArray(), paths, output, error),
+            "version" => ShowVersion(output),
             _ => UnknownCommand(args[0], error)
         };
     }
@@ -72,6 +74,16 @@ internal static class CliProgram
             output.WriteLine($"Config warning: {configurationResult.Warning}");
         }
 
+        return 0;
+    }
+
+    private static int ShowVersion(TextWriter output)
+    {
+        var version = typeof(CliProgram).Assembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
+            .InformationalVersion;
+
+        output.WriteLine(string.IsNullOrWhiteSpace(version) ? "0.0.0" : version);
         return 0;
     }
 
@@ -413,6 +425,7 @@ internal static class CliProgram
         output.WriteLine();
         output.WriteLine("Usage:");
         output.WriteLine("  agent status");
+        output.WriteLine("  agent version");
         output.WriteLine("  agent configure [--init]");
         output.WriteLine("  agent configure --api-base-url <url> --api-key-env <name> --model <model>");
         output.WriteLine("  agent chat --workspace <path> [--resume <sessionId>] [--branch <entryId>] [--approval balanced|approval-first|read-only|danger-full-access] [--mode run|plan|review]");
