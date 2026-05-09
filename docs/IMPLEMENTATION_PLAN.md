@@ -160,6 +160,36 @@
 | Validation checklist | Tests cover dangerous path cases; denied operations audit correctly; no secret appears in session/audit fixtures. |
 | Risks | Platform-specific filesystem behavior; incomplete secret detection; slow tests on corporate machines. |
 
+## Phase 15: TUI-First UX
+
+| Item | Details |
+| --- | --- |
+| Goal | Make `agent` open a terminal dashboard by default while preserving command-line fallback commands. |
+| Files likely created | `src/Agent.Tui`, `docs/TUI.md`, vendored NuGet packages under `vendor/nuget` |
+| Implementation notes | Keep `Agent.Cli` as `agent-cli` fallback. `Agent.Tui` owns `Terminal.Gui`, opens the TUI with no args, and dispatches `chat/status/configure/server` commands when args are provided. |
+| Validation checklist | `agent` opens TUI; `agent --help` prints CLI usage; `agent chat --workspace . --resume last` works; build and smoke runner pass without network package restore. |
+| Risks | Terminal quirks on corporate Windows terminals; duplicating chat loop logic between CLI and TUI. |
+
+## Phase 16: Runtime Observability
+
+| Item | Details |
+| --- | --- |
+| Goal | Make agent progress and stopping behavior explicit to TUI, CLI, and web layers. |
+| Files likely created | `Agent.Core/Runtime/AgentRuntimeOptions`, expanded `AgentRuntimeEvent` records |
+| Implementation notes | Replace hardcoded tool-loop limit with mode-specific budgets. Emit turn start, loop iteration, approval-created, and stop-reason events. |
+| Validation checklist | TUI activity panel shows tool calls/results and stop reasons; pending approvals stop the current turn visibly; loop-limit failures are explicit. |
+| Risks | Too much activity noise; incomplete stop reason mapping for provider errors. |
+
+## Phase 17: Documentation Sync
+
+| Item | Details |
+| --- | --- |
+| Goal | Keep README, install, MVP scope, implementation plan, and offline dependency docs aligned with the TUI-first product. |
+| Files likely created | `docs/TUI.md` |
+| Implementation notes | Document vendored NuGet restore, TUI first-run flow, CLI fallback commands, and self-contained publish behavior. |
+| Validation checklist | Docs mention `Agent.Tui` as primary executable and no longer tell users to publish `Agent.Cli` as `agent.exe`. |
+| Risks | Confusing old CLI examples remain in docs. |
+
 ## Sequencing Rules
 
 - Do not build web UI before CLI read/propose/approve works.

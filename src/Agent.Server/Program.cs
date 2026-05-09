@@ -202,7 +202,8 @@ public static class AgentServerProgram
             var runtime = new AgentRuntime(
                 new OpenAiChatCompletionsClient(new HttpClient(), configurationResult.Configuration),
                 configurationResult.Configuration.DefaultModel,
-                toolExecutor);
+                toolExecutor,
+                AgentRuntimeOptions.ForMode(executionMode));
 
             var assistantText = "";
 
@@ -210,6 +211,21 @@ public static class AgentServerProgram
             {
                 switch (runtimeEvent)
                 {
+                    case AgentTurnStarted startedTurn:
+                        AppendRuntimeEvent(sessionStore, session.Id, "turn_started", new
+                        {
+                            startedTurn.MaxToolTurns
+                        });
+                        break;
+
+                    case AgentToolLoopIteration iteration:
+                        AppendRuntimeEvent(sessionStore, session.Id, "tool_loop_iteration", new
+                        {
+                            iteration.TurnIndex,
+                            iteration.MaxToolTurns
+                        });
+                        break;
+
                     case AgentAssistantTextDelta delta:
                         assistantText += delta.Text;
                         break;
@@ -243,14 +259,30 @@ public static class AgentServerProgram
                         });
                         break;
 
+                    case AgentApprovalCreated approval:
+                        AppendRuntimeEvent(sessionStore, session.Id, "approval_created", new
+                        {
+                            approval.ApprovalId,
+                            approval.OperationType
+                        });
+                        break;
+
                     case AgentTurnCompleted completed:
                         assistantText = completed.AssistantMessage;
-                        AppendMessageEvent(sessionStore, session.Id, "assistant", assistantText);
-                        AppendEntry(sessionStore, session.Id, userEntryId, "assistant", assistantText);
+                        if (!string.IsNullOrWhiteSpace(assistantText))
+                        {
+                            AppendMessageEvent(sessionStore, session.Id, "assistant", assistantText);
+                            AppendEntry(sessionStore, session.Id, userEntryId, "assistant", assistantText);
+                        }
+                        AppendRuntimeEvent(sessionStore, session.Id, "turn_completed", new
+                        {
+                            completed.StopReason
+                        });
                         return Results.Json(new
                         {
                             sessionId = session.Id,
-                            assistantMessage = assistantText
+                            assistantMessage = assistantText,
+                            stopReason = completed.StopReason
                         });
 
                     case AgentRuntimeError runtimeError:

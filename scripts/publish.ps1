@@ -7,7 +7,7 @@ param(
 $ErrorActionPreference = "Stop"
 $root = Resolve-Path (Join-Path $PSScriptRoot "..")
 $output = Join-Path $root "publish/$RuntimeIdentifier"
-$project = Join-Path $root "src/Agent.Cli/Agent.Cli.csproj"
+$project = Join-Path $root "src/Agent.Tui/Agent.Tui.csproj"
 $dotnet = Get-Command dotnet -ErrorAction SilentlyContinue
 if (-not $dotnet) {
     Write-Error "dotnet SDK is required to publish from source. Published binaries do not require dotnet at runtime."

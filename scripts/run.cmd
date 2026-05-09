@@ -9,7 +9,7 @@ if exist "%AGENT_EXE%" (
 
 where dotnet >nul 2>nul
 if %ERRORLEVEL%==0 (
-  dotnet run --project "%ROOT%\src\Agent.Cli" -- %*
+  dotnet run --project "%ROOT%\src\Agent.Tui" -- %*
   exit /b %ERRORLEVEL%
 )
 

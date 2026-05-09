@@ -14,7 +14,7 @@ if (Test-Path $published) {
 
 $dotnet = Get-Command dotnet -ErrorAction SilentlyContinue
 if ($dotnet) {
-    dotnet run --project (Join-Path $root "src/Agent.Cli") -- @AgentArgs
+    dotnet run --project (Join-Path $root "src/Agent.Tui") -- @AgentArgs
     exit $LASTEXITCODE
 }
 

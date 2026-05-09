@@ -12,8 +12,8 @@ if not %ERRORLEVEL%==0 (
 )
 
 if "%NUGET_SOURCE%"=="" (
-  dotnet publish "%ROOT%\src\Agent.Cli\Agent.Cli.csproj" -c %CONFIGURATION% -r %RID% --self-contained true -p:PublishSingleFile=true -p:PublishTrimmed=false -p:PublishReadyToRun=false -o "%OUTPUT%"
+  dotnet publish "%ROOT%\src\Agent.Tui\Agent.Tui.csproj" -c %CONFIGURATION% -r %RID% --self-contained true -p:PublishSingleFile=true -p:PublishTrimmed=false -p:PublishReadyToRun=false -o "%OUTPUT%"
 ) else (
-  dotnet publish "%ROOT%\src\Agent.Cli\Agent.Cli.csproj" -c %CONFIGURATION% -r %RID% --self-contained true -p:PublishSingleFile=true -p:PublishTrimmed=false -p:PublishReadyToRun=false -o "%OUTPUT%" --source "%NUGET_SOURCE%"
+  dotnet publish "%ROOT%\src\Agent.Tui\Agent.Tui.csproj" -c %CONFIGURATION% -r %RID% --self-contained true -p:PublishSingleFile=true -p:PublishTrimmed=false -p:PublishReadyToRun=false -o "%OUTPUT%" --source "%NUGET_SOURCE%"
 )
 exit /b %ERRORLEVEL%

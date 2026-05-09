@@ -54,5 +54,47 @@
       "source": "WebChatUI/vendor/highlightjs/styles/github-dark.min.css",
       "license": "BSD-3-Clause"
     }
+  ],
+  "nuget": [
+    {
+      "name": "Terminal.Gui",
+      "version": "1.19.0",
+      "path": "nuget/Terminal.Gui.1.19.0.nupkg",
+      "sha256": "d4922eefc7efe00291abc55b4804a8547e24246c9e8b1ba83abee0871a2c0f0f",
+      "source": "https://www.nuget.org/api/v2/package/Terminal.Gui/1.19.0",
+      "license": "MIT"
+    },
+    {
+      "name": "NStack.Core",
+      "version": "1.1.1",
+      "path": "nuget/NStack.Core.1.1.1.nupkg",
+      "sha256": "cadd6decdab0cde807b69788eda4fc1b4993999ecc2e7eb9aa1c81c24c1c3b08",
+      "source": "https://www.nuget.org/api/v2/package/NStack.Core/1.1.1",
+      "license": "MIT"
+    },
+    {
+      "name": "System.Management",
+      "version": "9.0.4",
+      "path": "nuget/System.Management.9.0.4.nupkg",
+      "sha256": "fac5bf35010b6811a351fce775a34b3c728a415748d7238931aa85e2d5764956",
+      "source": "https://www.nuget.org/api/v2/package/System.Management/9.0.4",
+      "license": "MIT"
+    },
+    {
+      "name": "System.CodeDom",
+      "version": "9.0.4",
+      "path": "nuget/System.CodeDom.9.0.4.nupkg",
+      "sha256": "5fc2031f0fecb29d2f80f4a7c8cfed9834dbde9a07e862defa0678311f6a7e1a",
+      "source": "https://www.nuget.org/api/v2/package/System.CodeDom/9.0.4",
+      "license": "MIT"
+    },
+    {
+      "name": "System.ValueTuple",
+      "version": "4.5.0",
+      "path": "nuget/System.ValueTuple.4.5.0.nupkg",
+      "sha256": "9e21fa9767d4e76bc0cee065c1d40cc34384a114bfec4d70e6c981168a926802",
+      "source": "https://www.nuget.org/api/v2/package/System.ValueTuple/4.5.0",
+      "license": "Microsoft"
+    }
   ]
 }

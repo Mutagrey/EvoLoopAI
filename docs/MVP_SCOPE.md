@@ -16,14 +16,14 @@ Goals:
 - Keep `ApprovalFirst`, `ReadOnly`, and `DangerFullAccess` modes available for stricter review or fully trusted local work.
 - Redact secrets before sending context to the model.
 - Support a minimal session tree so branches are possible without redesign.
+- Provide a TUI-first executable that opens a local terminal dashboard by default.
 - Produce a self-contained Windows `.exe` in a later phase.
 
 ## Non-Goals
 
 These are intentionally postponed:
 
-- Localhost web UI
-- Rich TUI framework
+- Rich localhost web UI
 - npm/package ecosystem
 - TypeScript-style extension loading
 - MCP integration
@@ -48,6 +48,8 @@ Top-level commands:
 | --- | --- |
 | `agent chat --workspace <path> [--approval <mode>] [--mode <mode>]` | Start interactive chat in a workspace |
 | `agent chat --workspace <path> --resume <id>` | Resume a session |
+| `agent chat --workspace <path> --resume last` | Resume the latest session for a workspace |
+| `agent tui [--workspace <path>]` | Open the terminal UI explicitly |
 | `agent configure` | Create/update user config, including model and default modes |
 | `agent status --workspace <path>` | Show workspace, config, model, and pending approvals |
 | `agent sessions --workspace <path>` | List sessions for the workspace |
@@ -83,6 +85,15 @@ Interactive slash commands:
 4. CLI does not require admin rights or global installation.
 
 ### Start Chat
+
+TUI-first flow:
+
+1. User runs `agent`.
+2. TUI opens with workspace/config status, sessions, chat, activity, approvals, and diff panes.
+3. TUI selects the latest session for the workspace by default, or starts a new one when the user sends the first message.
+4. Runtime events are rendered as visible activity rather than hidden logs.
+
+CLI fallback flow:
 
 1. User runs `agent chat --workspace C:\path\repo`.
 2. CLI canonicalizes and validates the workspace root.
@@ -258,6 +269,17 @@ Failure behavior:
 - Non-2xx responses become assistant error messages.
 - Network errors are displayed and appended to session.
 - The user can retry by sending another prompt.
+
+## Minimal Runtime Stop Reasons
+
+The runtime must expose a user-visible stop reason for each turn:
+
+- `completed`
+- `waiting_approval`
+- `needs_user_input`
+- `tool_loop_limit`
+- `model_error`
+- `cancelled`
 - Secrets are redacted from request logs and audit logs.
 
 ## Intentionally Postponed

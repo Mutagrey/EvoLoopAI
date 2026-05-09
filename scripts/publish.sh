@@ -13,7 +13,7 @@ if ! command -v dotnet >/dev/null 2>&1; then
   exit 1
 fi
 
-set -- dotnet publish "$ROOT_DIR/src/Agent.Cli/Agent.Cli.csproj" \
+set -- dotnet publish "$ROOT_DIR/src/Agent.Tui/Agent.Tui.csproj" \
   -c "$CONFIGURATION" \
   -r "$RID" \
   --self-contained true \

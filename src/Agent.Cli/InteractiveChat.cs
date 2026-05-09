@@ -125,12 +125,28 @@ public sealed class InteractiveChat
                     workspace,
                     executionMode,
                     approvalMode,
-                    state.SessionId));
+                    state.SessionId),
+                AgentRuntimeOptions.ForMode(executionMode));
 
             await foreach (var runtimeEvent in runtime.RunTurnAsync(history, line, cancellationToken))
             {
                 switch (runtimeEvent)
                 {
+                    case AgentTurnStarted startedTurn:
+                        AppendRuntimeEvent(sessionStore, state.SessionId, "turn_started", new
+                        {
+                            startedTurn.MaxToolTurns
+                        });
+                        break;
+
+                    case AgentToolLoopIteration iteration:
+                        AppendRuntimeEvent(sessionStore, state.SessionId, "tool_loop_iteration", new
+                        {
+                            iteration.TurnIndex,
+                            iteration.MaxToolTurns
+                        });
+                        break;
+
                     case AgentAssistantTextDelta delta:
                         _output.Write(delta.Text);
                         assistantText += delta.Text;
@@ -157,13 +173,29 @@ public sealed class InteractiveChat
                         });
                         break;
 
+                    case AgentApprovalCreated approval:
+                        _output.WriteLine($"[waiting for approval: {approval.ApprovalId}]");
+                        AppendRuntimeEvent(sessionStore, state.SessionId, "approval_created", new
+                        {
+                            approval.ApprovalId,
+                            approval.OperationType
+                        });
+                        break;
+
                     case AgentTurnCompleted completed:
                         _output.WriteLine();
                         assistantText = completed.AssistantMessage;
-                        history.Add(new ChatMessage("user", line));
-                        history.Add(new ChatMessage("assistant", assistantText));
-                        AppendMessageEvent(sessionStore, state.SessionId, "assistant", assistantText);
-                        state.ActiveParentEntryId = AppendEntry(sessionStore, state.SessionId, userEntryId, "assistant", assistantText);
+                        if (!string.IsNullOrWhiteSpace(assistantText))
+                        {
+                            history.Add(new ChatMessage("user", line));
+                            history.Add(new ChatMessage("assistant", assistantText));
+                            AppendMessageEvent(sessionStore, state.SessionId, "assistant", assistantText);
+                            state.ActiveParentEntryId = AppendEntry(sessionStore, state.SessionId, userEntryId, "assistant", assistantText);
+                        }
+                        AppendRuntimeEvent(sessionStore, state.SessionId, "turn_completed", new
+                        {
+                            completed.StopReason
+                        });
                         break;
 
                     case AgentRuntimeError runtimeError:

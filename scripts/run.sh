@@ -19,7 +19,7 @@ if [ -n "$RID" ] && [ -x "$ROOT_DIR/publish/$RID/agent" ]; then
 fi
 
 if command -v dotnet >/dev/null 2>&1; then
-  exec dotnet run --project "$ROOT_DIR/src/Agent.Cli" -- "$@"
+  exec dotnet run --project "$ROOT_DIR/src/Agent.Tui" -- "$@"
 fi
 
 echo "No published agent binary found and dotnet is not installed." >&2

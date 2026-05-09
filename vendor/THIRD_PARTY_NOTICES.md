@@ -20,4 +20,22 @@ This repository vendors selected offline dependencies so the runtime can operate
 - `highlight.js` 11.11.1 and the bundled `github-dark` stylesheet.
   License: BSD-3-Clause.
 
+## NuGet Packages
+
+- `Terminal.Gui` 1.19.0.
+  License: MIT.
+  Source artifact: `https://www.nuget.org/api/v2/package/Terminal.Gui/1.19.0`
+- `NStack.Core` 1.1.1.
+  License: MIT.
+  Source artifact: `https://www.nuget.org/api/v2/package/NStack.Core/1.1.1`
+- `System.Management` 9.0.4.
+  License: MIT.
+  Source artifact: `https://www.nuget.org/api/v2/package/System.Management/9.0.4`
+- `System.CodeDom` 9.0.4.
+  License: MIT.
+  Source artifact: `https://www.nuget.org/api/v2/package/System.CodeDom/9.0.4`
+- `System.ValueTuple` 4.5.0.
+  License: Microsoft/.NET library license metadata in the package.
+  Source artifact: `https://www.nuget.org/api/v2/package/System.ValueTuple/4.5.0`
+
 Checksums and relative paths are recorded in `vendor/manifest.json`.

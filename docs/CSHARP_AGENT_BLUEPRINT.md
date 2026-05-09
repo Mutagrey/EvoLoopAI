@@ -24,7 +24,8 @@ Primary goals:
 | `Agent.Core` | Class library | Domain models, agent runtime, message/session abstractions, approvals, workspace safety contracts |
 | `Agent.Storage` | Class library | JSON/JSONL persistence for config, sessions, skills, approvals, audit logs |
 | `Agent.Tools` | Class library | Built-in workspace-safe tools and patch proposal/apply services |
-| `Agent.Cli` | Console app | Interactive chat, slash commands, model configuration, approval UX |
+| `Agent.Cli` | Console app | Command-line fallback, slash commands, model configuration, approval UX |
+| `Agent.Tui` | Console app | Primary terminal dashboard and `agent` command dispatcher |
 | `Agent.Server` | ASP.NET Core app | Localhost Minimal API, static frontend hosting, optional model proxy |
 | `Agent.Frontend` | Static assets | Plain HTML/CSS/JS chat UI served by `Agent.Server` |
 | `Agent.Tests` | Test project | Unit and integration tests for core, storage, tools, safety |
@@ -188,13 +189,16 @@ Suggested endpoints later:
 
 ## CLI Design
 
-The CLI is the primary product.
+The TUI-first `agent` executable is the primary product, with CLI commands preserved for scripts and fallback workflows.
 
 Startup modes:
 
 | Command | Purpose |
 | --- | --- |
+| `agent` | Open the terminal dashboard |
+| `agent tui --workspace <path>` | Open the terminal dashboard explicitly |
 | `agent chat --workspace <path> [--approval <mode>] [--mode <mode>]` | Start interactive chat in a workspace |
+| `agent chat --workspace <path> --resume last` | Resume the latest session for a workspace |
 | `agent chat --session <id>` | Resume a session |
 | `agent status --workspace <path>` | Show config, active session, pending approvals |
 | `agent sessions --workspace <path>` | List sessions for workspace |

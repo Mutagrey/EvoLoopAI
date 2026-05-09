@@ -2,14 +2,14 @@
 
 The MVP installs as a user-level Windows CLI. It does not require administrator rights.
 
-The installed `agent.exe` is self-contained. It does not require dotnet on the target machine. Building or publishing from source still requires the .NET SDK.
+The installed `agent.exe` is self-contained. It opens the TUI dashboard when run without arguments and dispatches command-line operations such as `agent chat`, `agent status`, and `agent server` when arguments are provided. It does not require dotnet on the target machine. Building or publishing from source still requires the .NET SDK.
 
 ## Publish
 
 From the repository root:
 
 ```powershell
-dotnet publish src/Agent.Cli/Agent.Cli.csproj /p:PublishProfile=win-x64-self-contained
+dotnet publish src/Agent.Tui/Agent.Tui.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish/win-x64
 ```
 
 This writes `agent.exe` to `publish/win-x64/`.
@@ -70,7 +70,10 @@ Validate:
 ```powershell
 agent version
 agent status
+agent
 ```
+
+`agent` opens the TUI. `agent --help` prints command-line usage.
 
 ## Custom Source Or Install Directory
 

@@ -10,10 +10,17 @@ using Agent.Storage.Sessions;
 using Agent.Tools.Patches;
 using System.Reflection;
 
-var exitCode = await CliProgram.RunAsync(args, Console.In, Console.Out, Console.Error);
-return exitCode;
+if (System.Diagnostics.Process.GetCurrentProcess().ProcessName.Contains("agent-cli", StringComparison.OrdinalIgnoreCase)
+    || args.Length > 0)
+{
+    var exitCode = await CliProgram.RunAsync(args, Console.In, Console.Out, Console.Error);
+    return exitCode;
+}
 
-internal static class CliProgram
+Console.Out.WriteLine("Run `agent` for the TUI or `agent-cli --help` for command-line usage.");
+return 0;
+
+public static class CliProgram
 {
     public static async Task<int> RunAsync(string[] args, TextReader input, TextWriter output, TextWriter error)
     {
@@ -113,6 +120,15 @@ internal static class CliProgram
             error.WriteLine(workspace.Warning);
             error.WriteLine($"Requested workspace: {workspace.RootPath}");
             return 2;
+        }
+
+        if (string.Equals(resumeSessionId, "last", StringComparison.OrdinalIgnoreCase))
+        {
+            resumeSessionId = FindLatestSessionId(paths, workspace);
+            if (resumeSessionId is null)
+            {
+                output.WriteLine("No existing session found for this workspace. Starting a new session.");
+            }
         }
 
         var chat = new InteractiveChat(input, output, error);
@@ -428,7 +444,10 @@ internal static class CliProgram
         output.WriteLine("  agent version");
         output.WriteLine("  agent configure [--init]");
         output.WriteLine("  agent configure --api-base-url <url> --api-key-env <name> --model <model>");
+        output.WriteLine("  agent tui [--workspace <path>]");
         output.WriteLine("  agent chat --workspace <path> [--resume <sessionId>] [--branch <entryId>] [--approval balanced|approval-first|read-only|danger-full-access] [--mode run|plan|review]");
+        output.WriteLine("  agent chat --workspace <path> --resume last");
+        output.WriteLine("  agent server --workspace <path> [--listen http://127.0.0.1:5057]");
         output.WriteLine("  agent sessions --workspace <path>");
         output.WriteLine("  agent resume <sessionId> [--branch <entryId>]");
         output.WriteLine("  agent propose-patch --workspace <path> --path <file> --content <text>");
@@ -492,5 +511,15 @@ internal static class CliProgram
     private static string Normalize(string value)
     {
         return value.Trim().ToLowerInvariant();
+    }
+
+    private static string? FindLatestSessionId(AppDataPaths paths, WorkspaceContext workspace)
+    {
+        return new JsonlSessionStore(paths)
+            .ReadSessions()
+            .Where(session => string.Equals(session.WorkspaceRoot, workspace.RootPath, StringComparison.Ordinal))
+            .OrderByDescending(session => session.CreatedAtUtc)
+            .FirstOrDefault()
+            ?.Id;
     }
 }

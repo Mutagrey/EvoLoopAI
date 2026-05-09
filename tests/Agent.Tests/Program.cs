@@ -266,6 +266,7 @@ static async Task VerifyAgentRuntime(List<string> failures)
     }
 
     var text = string.Concat(events.OfType<AgentAssistantTextDelta>().Select(delta => delta.Text));
+    var started = events.OfType<AgentTurnStarted>().SingleOrDefault();
     var completed = events.OfType<AgentTurnCompleted>().SingleOrDefault();
 
     if (text != "Hello")
@@ -276,6 +277,11 @@ static async Task VerifyAgentRuntime(List<string> failures)
     if (completed?.AssistantMessage != "Hello")
     {
         failures.Add("Agent runtime should emit final assistant message.");
+    }
+
+    if (started?.MaxToolTurns != 32)
+    {
+        failures.Add("Agent runtime should default to the Run-mode tool-loop budget.");
     }
 }
 
@@ -298,6 +304,11 @@ static async Task VerifyAgentRuntimeToolExecution(List<string> failures)
     if (completed?.AssistantMessage != "Tool result handled")
     {
         failures.Add("Agent runtime should continue after tool results and emit final assistant message.");
+    }
+
+    if (!events.OfType<AgentToolLoopIteration>().Any(iteration => iteration.MaxToolTurns == 32))
+    {
+        failures.Add("Agent runtime should emit tool-loop iteration events with the configured budget.");
     }
 }
 

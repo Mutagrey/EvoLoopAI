@@ -2,7 +2,7 @@
 
 .NET CLI-first, local-first coding agent inspired by Pi's architecture.
 
-The current implementation covers the CLI MVP through branchable sessions and approval-gated workspace tools. It also includes an early localhost server and static web UI layer over the same storage/runtime concepts.
+The current implementation covers the CLI MVP through branchable sessions and approval-gated workspace tools. It now publishes a TUI-first `agent` executable that opens a terminal dashboard by default, while preserving command-line fallback commands for scripts. It also includes an early localhost server and static web UI layer over the same storage/runtime concepts.
 
 ## Requirements
 
@@ -15,7 +15,8 @@ The current implementation covers the CLI MVP through branchable sessions and ap
 - `src/Agent.Core`: domain-level placeholders for configuration, app-data paths, and workspace selection
 - `src/Agent.Storage`: local configuration and append-only JSONL storage
 - `src/Agent.Tools`: workspace-safe read-only file tools
-- `src/Agent.Cli`: basic command-line entry point
+- `src/Agent.Cli`: command-line fallback and slash-command chat implementation
+- `src/Agent.Tui`: primary terminal UI executable and command dispatcher
 - `src/Agent.Server`: loopback-only localhost API and static web UI
 - `tests/Agent.Tests`: dependency-free smoke checks for the skeleton
 - `docs`: migration blueprint and implementation plan
@@ -50,10 +51,10 @@ Building from source requires the .NET SDK. The published `agent.exe` does not r
 ## Publish
 
 ```powershell
-dotnet publish src/Agent.Cli/Agent.Cli.csproj /p:PublishProfile=win-x64-self-contained
+dotnet publish src/Agent.Tui/Agent.Tui.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish/win-x64
 ```
 
-The publish profile produces a self-contained Windows x64 CLI executable named `agent.exe` under `publish/win-x64/`. On a machine without the required .NET runtime packs already available, this command may require an internal/offline package source prepared by the environment.
+The publish command produces a self-contained Windows x64 executable named `agent.exe` under `publish/win-x64/`. Running `agent.exe` with no arguments opens the TUI dashboard. Passing commands such as `chat`, `status`, `configure`, or `server` uses the command dispatcher. On a machine without the required .NET runtime packs already available, publish may require an internal/offline package source prepared by the environment.
 
 Equivalent scripts:
 
@@ -83,25 +84,30 @@ For user-level Windows installation and uninstall steps, see `docs/INSTALL.md`.
 ## Run
 
 ```powershell
-dotnet run --project src/Agent.Cli -- --help
-dotnet run --project src/Agent.Cli -- version
-dotnet run --project src/Agent.Cli -- status
-dotnet run --project src/Agent.Cli -- configure --init
-dotnet run --project src/Agent.Cli -- configure --api-base-url https://api.example.com/v1 --api-key-env LOCAL_AGENT_API_KEY --model corporate-model
-dotnet run --project src/Agent.Cli -- chat --workspace .
-dotnet run --project src/Agent.Cli -- sessions --workspace .
-dotnet run --project src/Agent.Cli -- resume <sessionId>
-dotnet run --project src/Agent.Cli -- chat --workspace . --resume <sessionId> --branch <entryId>
-dotnet run --project src/Agent.Cli -- propose-patch --workspace . --path README.md --content "replacement text"
-dotnet run --project src/Agent.Cli -- diff --workspace .
-dotnet run --project src/Agent.Cli -- approve <id> --workspace .
-dotnet run --project src/Agent.Cli -- reject <id> --workspace .
-dotnet run --project src/Agent.Server -- --workspace <absolute-workspace-path> --listen http://127.0.0.1:5057
+dotnet run --project src/Agent.Tui
+dotnet run --project src/Agent.Tui -- tui --workspace .
+dotnet run --project src/Agent.Tui -- --help
+dotnet run --project src/Agent.Tui -- version
+dotnet run --project src/Agent.Tui -- status
+dotnet run --project src/Agent.Tui -- configure --init
+dotnet run --project src/Agent.Tui -- configure --api-base-url https://api.example.com/v1 --api-key-env LOCAL_AGENT_API_KEY --model corporate-model
+dotnet run --project src/Agent.Tui -- chat --workspace .
+dotnet run --project src/Agent.Tui -- chat --workspace . --resume last
+dotnet run --project src/Agent.Tui -- sessions --workspace .
+dotnet run --project src/Agent.Tui -- resume <sessionId>
+dotnet run --project src/Agent.Tui -- chat --workspace . --resume <sessionId> --branch <entryId>
+dotnet run --project src/Agent.Tui -- propose-patch --workspace . --path README.md --content "replacement text"
+dotnet run --project src/Agent.Tui -- diff --workspace .
+dotnet run --project src/Agent.Tui -- approve <id> --workspace .
+dotnet run --project src/Agent.Tui -- reject <id> --workspace .
+dotnet run --project src/Agent.Tui -- server --workspace <absolute-workspace-path> --listen http://127.0.0.1:5057
 ```
 
-`scripts/run.*` first tries the published self-contained binary, so it works without dotnet after publishing. If no published binary exists, it falls back to `dotnet run` for development.
+`scripts/run.*` first tries the published self-contained binary, so it works without dotnet after publishing. If no published binary exists, it falls back to `dotnet run --project src/Agent.Tui` for development.
 
-`chat` starts an interactive CLI session with `/help`, `/status`, and `/quit`. It streams assistant text from the configured OpenAI-compatible `/v1/chat/completions` endpoint and records session events as local JSONL. It does not execute tools or modify files. `configure --init` writes a default local JSON config file. Model configuration stores the API base URL, API-key environment variable name, and default model; it does not store API keys.
+The TUI shows workspace/config status, sessions, chat transcript, runtime activity, pending approvals, and selected diffs. It displays observable agent steps such as turn start, tool loop iterations, tool calls, tool results, approval waits, and final stop reasons. It does not display hidden model chain-of-thought.
+
+`chat` starts an interactive CLI session with `/help`, `/status`, and `/quit`. It streams assistant text from the configured OpenAI-compatible `/v1/chat/completions` endpoint and records session events as local JSONL. Use `chat --workspace . --resume last` to continue the latest session for a workspace. `configure --init` writes a default local JSON config file. Model configuration stores the API base URL, API-key environment variable name, and default model; it does not store API keys.
 
 Phase 5 includes read-only file tool primitives for list/read/search. They are constrained to the selected workspace root, deny traversal outside that root, skip symlink/reparse paths, enforce size/output limits, and ignore common heavy service directories. They are not wired into model tool execution yet.
 
